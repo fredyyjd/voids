@@ -43,29 +43,45 @@ function profilePayload(user, member, viewerId) {
   const badges = ownedOf(u, 'badges').map((k) => ITEMS[k].emoji);
   const colour = u.equipped && u.colours.includes(u.equipped) && ITEMS[u.equipped] ? shop.roleTag(ITEMS[u.equipped]) : null;
 
-  const head = [`# ${name}`];
-  if (title) head.push(`✦  *${ITEMS[title].titleText}*`);
-  if (badges.length) head.push(badges.join('  '));
-  if (u.profile?.bio) head.push('', `> ${u.profile.bio}`);
+  const head = [];
 
-  const place = (n) => (n ? `  ·  #${n}` : '');
+  // name + title on same line if title exists
+  if (title) {
+    head.push(`# ${name}`, `\`${ITEMS[title].titleText}\``);
+  } else {
+    head.push(`# ${name}`);
+  }
+
+  // badges as a styled row with spacing
+  if (badges.length) {
+    head.push('', badges.join(' '));
+  }
+
+  // bio with clean blockquote
+  if (u.profile?.bio) head.push('', `> *${u.profile.bio}*`);
+
+  const place = (n) => (n ? `  ·  rank **#${n}**` : '');
 
   const stats = [
-    '### 📊  Stats',
-    `💰  **${economy.fmt(u.vb)}**${place(rank.vb)} in VB`,
-    `🏆  **${done}** / ${ACHIEVEMENTS.length} achievements${place(rank.ach)}`,
-    `💬  **${num(u.msgs)}** messages   ·   🔢  **${num(u.counts)}** counts`,
+    '**— stats —**',
+    `> 💰  ${economy.fmt(u.vb)} VB${place(rank.vb)}`,
+    `> 🏆  ${done} / ${ACHIEVEMENTS.length} achievements${place(rank.ach)}`,
+    `> 💬  ${num(u.msgs)} messages  ·  🔢 ${num(u.counts)} counts`,
   ];
 
-  const extras = [`🎨  **Name colour**  ·  ${colour || '*none*'}`];
-  if (member?.joinedTimestamp) extras.push(`📅  **Member since**  ·  <t:${Math.floor(member.joinedTimestamp / 1000)}:D>`);
+  const extras = [];
+  if (colour) extras.push(`> 🎨  ${colour}`);
+  if (member?.joinedTimestamp) extras.push(`> 📅  joined <t:${Math.floor(member.joinedTimestamp / 1000)}:D>`);
 
+  const ownedBadges = ownedOf(u, 'badges');
+  const ownedTitles = ownedOf(u, 'titles');
+  const ownedThemes = ownedOf(u, 'themes');
   const collection = [
-    ownedOf(u, 'badges').length ? `${ownedOf(u, 'badges').length} badge${ownedOf(u, 'badges').length === 1 ? '' : 's'}` : null,
-    ownedOf(u, 'titles').length ? `${ownedOf(u, 'titles').length} title${ownedOf(u, 'titles').length === 1 ? '' : 's'}` : null,
-    ownedOf(u, 'themes').length ? `${ownedOf(u, 'themes').length} theme${ownedOf(u, 'themes').length === 1 ? '' : 's'}` : null,
+    ownedBadges.length ? `${ownedBadges.length} badge${ownedBadges.length === 1 ? '' : 's'}` : null,
+    ownedTitles.length ? `${ownedTitles.length} title${ownedTitles.length === 1 ? '' : 's'}` : null,
+    ownedThemes.length ? `${ownedThemes.length} theme${ownedThemes.length === 1 ? '' : 's'}` : null,
   ].filter(Boolean);
-  if (collection.length) extras.push(`🪪  **Collection**  ·  ${collection.join('  ·  ')}`);
+  if (collection.length) extras.push(`> 🗂️  ${collection.join('  ·  ')}`);
 
   const container = new ContainerBuilder().setAccentColor(theme ? ITEMS[theme].color : COLOR);
 
@@ -75,11 +91,12 @@ function profilePayload(user, member, viewerId) {
       .setThumbnailAccessory(new ThumbnailBuilder().setURL(user.displayAvatarURL({ size: 256 })))
   );
 
+  const statsBlock = stats.join('\n');
+  const extrasBlock = extras.length ? '\n**— profile —**\n' + extras.join('\n') : '';
+
   container
     .addSeparatorComponents(gap())
-    .addTextDisplayComponents(text(stats.join('\n')))
-    .addSeparatorComponents(gap())
-    .addTextDisplayComponents(text(extras.join('\n')));
+    .addTextDisplayComponents(text(statsBlock + extrasBlock));
 
   if (viewerId === user.id) {
     container.addSeparatorComponents(gap()).addActionRowComponents(
