@@ -218,13 +218,13 @@ function pingsPayload(d, notice = null) {
           { label: '@here',     value: 'here',     emoji: '🔔' },
           { label: '@member',   value: 'member',   emoji: '👥' },
           { label: 'No ping',   value: 'none',     emoji: '🔕' },
-        ])
+        ].map((o) => ({ ...o, default: o.value === (d._pingType || 'everyone') })))
     ));
     c.addActionRowComponents(row(
       new StringSelectMenuBuilder()
         .setCustomId('pas_ping_count')
         .setPlaceholder(`Count: ${d._pingCount}×`)
-        .addOptions([1, 2, 3, 4, 5].map((n) => ({ label: `${n}×`, value: String(n) })))
+        .addOptions([1, 2, 3, 4, 5].map((n) => ({ label: `${n}×`, value: String(n), default: n === (d._pingCount || 1) })))
     ));
     c.addActionRowComponents(row(
       new StringSelectMenuBuilder()
@@ -289,7 +289,7 @@ function durationPayload(d, notice = null) {
       new StringSelectMenuBuilder()
         .setCustomId('pas_duration')
         .setPlaceholder(`Current: ${d.channelDays} day${d.channelDays === 1 ? '' : 's'}`)
-        .addOptions([1, 3, 5, 7, 14, 30].map((n) => ({ label: `${n} day${n === 1 ? '' : 's'}`, value: String(n) })))
+        .addOptions([1, 3, 5, 7, 14, 30].map((n) => ({ label: `${n} day${n === 1 ? '' : 's'}`, value: String(n), default: n === d.channelDays })))
     ));
     c.addSeparatorComponents(gap());
     c.addActionRowComponents(row(
