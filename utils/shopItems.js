@@ -1,20 +1,22 @@
 const economy = require('./economy');
+const discounts = require('./discounts');
 const { ITEMS, BOX_PRIZES } = require('./economyConfig');
 
 const OWNED_FIELD = { colour: 'colours', role: 'roles', feature: 'features', badge: 'badges', title: 'titles', theme: 'themes' };
 const COUNTABLE = ['entry', 'pass', 'box'];
 
-const giveableKeys = () => Object.keys(ITEMS).filter((key) => !ITEMS[key].soon);
+const giveableKeys = () => Object.keys(ITEMS).filter((key) => !ITEMS[key].soon && ITEMS[key].type !== 'discount');
 
 const categoryOf = (item) => {
   if (item.type === 'colour') return 'colour';
   if (['entry', 'pass', 'box'].includes(item.type)) return 'perk';
   if (item.type === 'feature') return 'feature';
+  if (item.type === 'discount') return 'discount';
   if (['badge', 'title', 'theme'].includes(item.type)) return 'profile';
   return 'role';
 };
 
-const CATEGORY_NAMES = { colour: 'name colours', perk: 'perks', feature: 'features', role: 'roles', profile: 'profile items' };
+const CATEGORY_NAMES = { colour: 'name colours', perk: 'perks', feature: 'features', role: 'roles', profile: 'profile items', discount: 'discount codes' };
 
 const targetName = (target) => {
   if (target === 'all') return 'everything in the shop';
@@ -25,7 +27,7 @@ const targetName = (target) => {
 
 // Discord menus hold 25 options at most, so long item lists are split into several menus.
 // Perks first, then roles and badges, then features, then colours.
-const GROUP_ORDER = { perk: 0, role: 1, feature: 2, profile: 3, colour: 4 };
+const GROUP_ORDER = { perk: 0, discount: 0, role: 1, feature: 2, profile: 3, colour: 4 };
 const menuChunks = (keys, size = 25) => {
   const sorted = [...keys].sort(
     (a, b) => (GROUP_ORDER[categoryOf(ITEMS[a])] ?? 9) - (GROUP_ORDER[categoryOf(ITEMS[b])] ?? 9)
@@ -122,6 +124,18 @@ function grantItem(userId, key, amount = 1) {
   if (item.type === 'entry') {
     economy.addExtra(userId, (item.amount || 1) * amount);
     return { ok: true };
+  }
+
+  if (item.type === 'discount') {
+    const codes = [];
+
+    for (let i = 0; i < amount; i += 1) {
+      const entry = discounts.generate(item.percent, userId);
+      discounts.giveTo(entry.code, userId);
+      codes.push(entry);
+    }
+
+    return { ok: true, codes };
   }
 
   if (item.type === 'pass') {
