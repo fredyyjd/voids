@@ -1,4 +1,4 @@
-// Everything you might want to tune for Void Bucks (VB) lives here.
+\// Everything you might want to tune for Void Bucks (VB) lives here.
 
 module.exports = {
   CURRENCY: 'VB',
@@ -74,7 +74,7 @@ module.exports = {
     { weight: 2, vb: 100, jackpot: true },
   ],
 
-  // Shop items. Nothing costs more than 250 VB.
+  // Shop items. Everything costs 250 VB or less, except the biggest discount codes (5 VB per 1% off).
   ITEMS: {
     colour_red: { type: 'colour', name: 'Red', emoji: '🔴', price: 20, color: 0xed4245, roleId: '1573906214935461999', buttonStyle: 'Danger', desc: 'A bold red name' },
     colour_blue: { type: 'colour', name: 'Blue', emoji: '🔵', price: 20, color: 0x3b82f6, roleId: '1573906272980308118', buttonStyle: 'Primary', desc: 'A cool blue name' },
@@ -224,6 +224,16 @@ module.exports = {
     theme_ice: { type: 'theme', name: 'Ice Theme', emoji: '❄️', price: 35, color: 0x67e8f9, desc: 'Colours your profile ice' },
     theme_sunset: { type: 'theme', name: 'Ember Theme', emoji: '🔶', price: 35, color: 0xf97316, desc: 'Colours your profile ember' },
     theme_violet: { type: 'theme', name: 'Violet Theme', emoji: '🟪', price: 35, color: 0x8b5cf6, desc: 'Colours your profile violet' },
+    disc_5: { type: 'discount', name: '5% Off Code', emoji: '🎟️', percent: 5, price: 25, buttonStyle: 'Primary', desc: 'One-time 5% off code for build, dig and tree gear services' },
+    disc_10: { type: 'discount', name: '10% Off Code', emoji: '🎟️', percent: 10, price: 50, buttonStyle: 'Primary', desc: 'One-time 10% off code for build, dig and tree gear services' },
+    disc_15: { type: 'discount', name: '15% Off Code', emoji: '🎟️', percent: 15, price: 75, buttonStyle: 'Primary', desc: 'One-time 15% off code for build, dig and tree gear services' },
+    disc_20: { type: 'discount', name: '20% Off Code', emoji: '🎟️', percent: 20, price: 100, buttonStyle: 'Primary', desc: 'One-time 20% off code for build, dig and tree gear services' },
+    disc_25: { type: 'discount', name: '25% Off Code', emoji: '🎟️', percent: 25, price: 125, buttonStyle: 'Primary', desc: 'One-time 25% off code for build, dig and tree gear services' },
+    disc_30: { type: 'discount', name: '30% Off Code', emoji: '🎟️', percent: 30, price: 150, buttonStyle: 'Primary', desc: 'One-time 30% off code for build, dig and tree gear services' },
+    disc_40: { type: 'discount', name: '40% Off Code', emoji: '🎟️', percent: 40, price: 200, buttonStyle: 'Primary', desc: 'One-time 40% off code for build, dig and tree gear services' },
+    disc_50: { type: 'discount', name: '50% Off Code', emoji: '🎟️', percent: 50, price: 250, buttonStyle: 'Primary', desc: 'One-time 50% off code for build, dig and tree gear services' },
+    disc_60: { type: 'discount', name: '60% Off Code', emoji: '🎟️', percent: 60, price: 300, buttonStyle: 'Primary', desc: 'One-time 60% off code for build, dig and tree gear services' },
+    disc_70: { type: 'discount', name: '70% Off Code', emoji: '🎟️', percent: 70, price: 350, buttonStyle: 'Primary', desc: 'One-time 70% off code for build, dig and tree gear services' },
     custom_role: {
       type: 'custom',
       name: 'Custom Role',
