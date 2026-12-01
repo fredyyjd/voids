@@ -9,7 +9,7 @@ module.exports = {
     .setName('item')
     .setDescription('Spend your VB')
     .setDMPermission(false)
-    .addSubcommand((sub) => sub.setName('shop').setDescription('Post the item shop in this channel (max perms)'))
+    .addSubcommand((sub) => sub.setName('shop').setDescription('Post the VoidsCove shop in this channel'))
     .addSubcommand((sub) =>
       sub
         .setName('giveaway')
