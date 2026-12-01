@@ -9,6 +9,7 @@ const {
   TextDisplayBuilder,
   SeparatorBuilder,
   SeparatorSpacingSize,
+  SectionBuilder,
   MediaGalleryBuilder,
   MediaGalleryItemBuilder,
   AttachmentBuilder,
@@ -16,15 +17,15 @@ const {
 } = require('discord.js');
 const economy = require('./economy');
 const { COLOR } = require('./theme');
-const { ITEMS, FOOTER } = require('./economyConfig');
-const { ownsItem, grantItem, priceOf, visibleKeys, categoryOf, targetName, applyRole } = require('./shopItems');
-const { priv } = require('./box');
+const { ITEMS, FOOTER, COUNTING } = require('./economyConfig');
+const { ownsItem, grantItem, priceOf, visibleKeys, menuChunks, categoryOf, targetName, applyRole } = require('./shopItems');
 const shop = require('./shop');
 const mysteryBox = require('./mysteryBox');
 
 const BANNER = path.join(__dirname, '..', 'assets', 'voidscove-banner.png');
 const BANNER_NAME = 'voidscove-banner.png';
 const MAX_QTY = 10;
+const PAGE_SIZE = 4;
 
 const carts = new Map();
 const busy = new Set();
@@ -50,224 +51,393 @@ function cartTotal(userId) {
   return total;
 }
 
+function viewOf(key) {
+  const item = ITEMS[key];
+  if (item?.type === 'colour') return 'colours';
+  const category = categoryOf(item || {});
+  if (category === 'perk') return 'perks';
+  return category === 'profile' ? 'profile' : 'roles';
+}
+
 const ends = (d) => (d.endsAt ? ` · ends <t:${Math.floor(d.endsAt / 1000)}:R>` : '');
 
-/* ---------- the shop in the channel ---------- */
+/* ---------- pieces ---------- */
 
-const keysOf = (test) => visibleKeys().filter((k) => !ITEMS[k].soon && test(ITEMS[k]));
+function accessoryButton(userId, key, page) {
+  const q = cartOf(userId).get(key) || 0;
+  const owned = !countable(key) && ownsItem(userId, key);
+  const button = new ButtonBuilder().setCustomId(`cart_add:${key}:${page}`);
 
-function groups() {
-  return [
-    { id: 'colours', title: '🎨  Name Colours', placeholder: 'Pick a name colour', keys: keysOf((i) => i.type === 'colour') },
-    {
-      id: 'perks',
-      title: '🎁  Perks & Roles',
-      placeholder: 'Pick a perk or role',
-      keys: keysOf((i) => ['perk', 'role', 'feature'].includes(categoryOf(i))),
-    },
-    { id: 'badges', title: '🏅  Badges & Titles', placeholder: 'Pick a badge or title', keys: keysOf((i) => ['badge', 'title'].includes(i.type)) },
-    { id: 'themes', title: '🖼️  Profile Themes', placeholder: 'Pick a profile theme', keys: keysOf((i) => i.type === 'theme') },
-  ].filter((g) => g.keys.length);
+  if (owned) return button.setLabel('Owned').setStyle(ButtonStyle.Secondary).setDisabled(true);
+  if (q && countable(key)) return button.setLabel(`In cart ×${q}`).setStyle(ButtonStyle.Success);
+  if (q) return button.setLabel('In cart ✔️').setStyle(ButtonStyle.Success);
+  return button.setLabel('Add To 🛒').setStyle(ButtonStyle.Primary);
 }
 
-const priceRange = (keys) => {
-  const prices = [...new Set(keys.map((k) => priceOf(k).price))].sort((a, b) => a - b);
-  if (!prices.length) return '';
-  return prices.length === 1 ? `${economy.fmt(prices[0])} each` : `${economy.fmt(prices[0])} – ${economy.fmt(prices[prices.length - 1])}`;
-};
-
-const priceTag = (key) => {
+function productText(key) {
+  const item = ITEMS[key];
   const info = priceOf(key);
-  return info.percent ? `~~${economy.fmt(info.base)}~~ **${economy.fmt(info.price)}**` : economy.fmt(info.base);
-};
+  const name = item.type === 'colour' ? shop.roleTag(item) : `**${item.name}**`;
 
-function sectionText(group) {
-  const items = group.keys;
+  let price = `**${economy.fmt(info.base)}**`;
+  if (item.soon) price = 'Coming soon';
+  else if (info.percent) price = `~~${economy.fmt(info.base)}~~ **${economy.fmt(info.price)}**   🏷️ **${info.percent}% off!**`;
 
-  if (group.id === 'colours') {
-    return [`**${group.title}**  ·  ${priceRange(items)}`, items.map((k) => `${ITEMS[k].emoji} ${shop.roleTag(ITEMS[k])}`).join('  ')].join('\n');
-  }
-
-  if (group.id === 'badges') {
-    const badges = items.filter((k) => ITEMS[k].type === 'badge');
-    const titles = items.filter((k) => ITEMS[k].type === 'title');
-    const lines = [`**${group.title}**`];
-    if (badges.length) lines.push(`${badges.map((k) => ITEMS[k].emoji).join(' ')}  ·  badges  ·  ${priceRange(badges)}`);
-    if (titles.length) lines.push(`${titles.map((k) => `*${ITEMS[k].titleText}*`).join(', ')}  ·  titles  ·  ${priceRange(titles)}`);
-    return lines.join('\n');
-  }
-
-  if (group.id === 'themes') {
-    return [`**${group.title}**  ·  ${priceRange(items)}`, items.map((k) => `${ITEMS[k].emoji} ${ITEMS[k].name}`).join('  ')].join('\n');
-  }
-
-  return [`**${group.title}**`, ...items.map((k) => `${ITEMS[k].emoji} **${ITEMS[k].name}**  ·  ${priceTag(k)}\n-# ${ITEMS[k].desc}`)].join('\n');
+  return `${item.emoji}  ${name}  ·  ${price}\n-# ${item.desc}`;
 }
 
-function pickMenu(group) {
+function tabsRow(view, count) {
+  const tab = (id, label, emoji, style = ButtonStyle.Secondary) =>
+    new ButtonBuilder()
+      .setCustomId(`cart_tab:${id}:0`)
+      .setLabel(label)
+      .setEmoji(emoji)
+      .setStyle(view === id ? ButtonStyle.Primary : style);
+
   return new ActionRowBuilder().addComponents(
-    new StringSelectMenuBuilder()
-      .setCustomId(`cart_pick:${group.id}`)
-      .setPlaceholder(group.placeholder)
-      .setMinValues(1)
-      .setMaxValues(Math.min(group.keys.length, 5))
-      .addOptions(
-        group.keys.slice(0, 25).map((k) => ({
-          label: ITEMS[k].name.slice(0, 100),
-          value: k,
-          description: `${economy.fmt(priceOf(k).price)}  ·  ${ITEMS[k].desc}`.slice(0, 100),
-          emoji: ITEMS[k].emoji,
-        }))
-      )
+    tab('colours', 'Colours', '🎨'),
+    tab('perks', 'Perks', '🎁'),
+    tab('roles', 'Roles', '👑'),
+    tab('profile', 'Profile', '🪪'),
+    tab('cart', count ? `Cart (${count})` : 'Cart', '🛒', count ? ButtonStyle.Success : ButtonStyle.Secondary)
   );
 }
 
-// The public shop message. Pass withBanner = false when only editing an existing shop message.
-function panelPayload(withBanner = true) {
+function frame(userId, view, notice, build) {
   const container = new ContainerBuilder().setAccentColor(COLOR);
   const files = [];
 
-  if (withBanner && fs.existsSync(BANNER)) {
-    files.push(new AttachmentBuilder(BANNER, { name: BANNER_NAME }));
-  }
-
   if (fs.existsSync(BANNER)) {
+    files.push(new AttachmentBuilder(BANNER, { name: BANNER_NAME }));
     container.addMediaGalleryComponents(
       new MediaGalleryBuilder().addItems(new MediaGalleryItemBuilder().setURL(`attachment://${BANNER_NAME}`))
     );
   }
 
+  const count = cartCount(userId);
   const discounts = economy.activeDiscounts();
   const sales = discounts.filter((d) => !d.special);
   const specials = discounts.filter((d) => d.special && ITEMS[d.target.slice(5)] && !economy.isHidden(d.target.slice(5)));
-  const note = economy.announcement();
 
-  const header = ['# 🛒  VoidsCove Shop', '-# Pay with Void Bucks. Pick something below and it goes in your own cart.'];
-  if (note) header.push(`-# 📢 ${note.text} · announced by <@${note.by}>`);
+  const header = [
+    '# 🛒  VoidsCove Shop',
+    '-# Name colours, perks and profile items. Pay with Void Bucks.',
+    `💰  **${economy.fmt(economy.peek(userId).vb)}**   ·   🛒  **${count}** in your cart`,
+  ];
+
   for (const d of sales) header.push(`-# 🏷️ ${d.percent}% off ${targetName(d.target)}${ends(d)}`);
   for (const d of specials) header.push(`-# ⭐ ${ITEMS[d.target.slice(5)].name} ${d.percent}% off${ends(d)}`);
 
-  container.addTextDisplayComponents(text(header.join('\n'))).addSeparatorComponents(gap());
+  if (notice) header.push('', `> ${notice}`);
 
-  const list = groups();
+  container
+    .addTextDisplayComponents(text(header.join('\n')))
+    .addSeparatorComponents(gap())
+    .addActionRowComponents(tabsRow(view, count))
+    .addSeparatorComponents(gap());
 
-  list.forEach((group, index) => {
-    if (index) container.addSeparatorComponents(new SeparatorBuilder().setDivider(false).setSpacing(SeparatorSpacingSize.Small));
-    container.addTextDisplayComponents(text(sectionText(group)));
-  });
+  build(container);
 
-  container.addSeparatorComponents(gap());
-  for (const group of list) container.addActionRowComponents(pickMenu(group));
+  container.addSeparatorComponents(gap()).addTextDisplayComponents(text(`-# ${FOOTER}`));
 
+  return { flags: MessageFlags.IsComponentsV2, components: [container], files, allowedMentions: shop.NO_PINGS };
+}
+
+/* ---------- views ---------- */
+
+function shelf(container, userId, view, title, sub, keys, page) {
+  const pages = Math.max(1, Math.ceil(keys.length / PAGE_SIZE));
+  const at = Math.min(Math.max(0, page), pages - 1);
+
+  container.addTextDisplayComponents(text(sub ? `${title}\n-# ${sub}` : title));
+
+  if (!keys.length) return container.addTextDisplayComponents(text('*Nothing here right now.*'));
+
+  const shown = keys.slice(at * PAGE_SIZE, (at + 1) * PAGE_SIZE);
+
+  for (const [index, key] of shown.entries()) {
+    if (index) container.addSeparatorComponents(new SeparatorBuilder().setDivider(true).setSpacing(SeparatorSpacingSize.Small));
+
+    if (ITEMS[key].soon) {
+      container.addTextDisplayComponents(text(productText(key)));
+      continue;
+    }
+
+    container.addSectionComponents(
+      new SectionBuilder().addTextDisplayComponents(text(productText(key))).setButtonAccessory(accessoryButton(userId, key, at))
+    );
+  }
+
+  if (pages > 1) {
+    container.addActionRowComponents(
+      new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setCustomId(`cart_pg:${view}:${at - 1}`).setLabel('Back').setEmoji('⬅️').setStyle(ButtonStyle.Secondary).setDisabled(at === 0),
+        new ButtonBuilder().setCustomId('cart_page').setLabel(`${at + 1} / ${pages}`).setStyle(ButtonStyle.Secondary).setDisabled(true),
+        new ButtonBuilder().setCustomId(`cart_pg:${view}:${at + 1}`).setLabel('Next ➡️').setStyle(ButtonStyle.Secondary).setDisabled(at >= pages - 1)
+      )
+    );
+  }
+}
+
+function colourBody(container, userId, keys) {
+  const groupOf = (item) => (item.gradient ? 'Gradient' : item.name.startsWith('Neon') ? 'Neon' : 'Solid');
+  const groups = ['Solid', 'Neon', 'Gradient'];
+
+  const lines = ['### 🎨  Name Colours', '-# Only one colour is worn at a time. Pick as many as you like, then check out.'];
+
+  for (const group of groups) {
+    const list = keys.filter((k) => groupOf(ITEMS[k]) === group);
+    if (!list.length) continue;
+
+    const tags = list.map((k) => `${ITEMS[k].emoji} ${shop.roleTag(ITEMS[k])}${ownsItem(userId, k) ? ' ✔️' : cartOf(userId).has(k) ? ' 🛒' : ''}`);
+    lines.push('', `**${group}**  ·  ${economy.fmt(priceOf(list[0]).price)} each`, tags.join('    '));
+  }
+
+  lines.push('', '-# ✔️ you own it   ·   🛒 in your cart');
+  container.addTextDisplayComponents(text(lines.join('\n')));
+
+  const free = keys.filter((k) => buyable(userId, k)).slice(0, 25);
+
+  if (!free.length) {
+    container.addTextDisplayComponents(text('🎉  You own every colour in the shop.'));
+    return;
+  }
+
+  pickMenu(container, 'cart_pickcolour', 'Pick colours to add to your cart', free);
+}
+
+function pickMenu(container, id, placeholder, free) {
   container.addActionRowComponents(
     new ActionRowBuilder().addComponents(
-      new ButtonBuilder().setCustomId('cart_view').setLabel('My cart').setEmoji('🛒').setStyle(ButtonStyle.Secondary),
-      new ButtonBuilder().setCustomId('shop_balance').setLabel('Balance').setEmoji('💰').setStyle(ButtonStyle.Secondary)
+      new StringSelectMenuBuilder()
+        .setCustomId(id)
+        .setPlaceholder(placeholder)
+        .setMinValues(1)
+        .setMaxValues(Math.min(free.length, 5))
+        .addOptions(
+          free.map((k) => ({
+            label: ITEMS[k].name.slice(0, 100),
+            value: k,
+            description: `${economy.fmt(priceOf(k).price)}  ·  ${ITEMS[k].desc}`.slice(0, 100),
+            emoji: ITEMS[k].emoji,
+          }))
+        )
+    )
+  );
+}
+
+function profileBody(container, userId, keys) {
+  const groups = [
+    ['Badges', 'badge'],
+    ['Titles', 'title'],
+    ['Themes', 'theme'],
+  ];
+
+  const lines = ['### 🪪  Profile Items', '-# They show on your profile in `/voidscove`. Pick as many as you like, then check out.'];
+
+  for (const [name, type] of groups) {
+    const list = keys.filter((k) => ITEMS[k].type === type);
+    if (!list.length) continue;
+
+    lines.push('', `**${name}**`);
+    for (const k of list) {
+      const mark = ownsItem(userId, k) ? ' ✔️' : cartOf(userId).has(k) ? ' 🛒' : '';
+      const label = type === 'title' ? `*${ITEMS[k].titleText}*` : `**${ITEMS[k].name}**`;
+      lines.push(`${ITEMS[k].emoji}  ${label}  ·  ${economy.fmt(priceOf(k).price)}${mark}`);
+    }
+  }
+
+  lines.push('', '-# ✔️ you own it   ·   🛒 in your cart');
+  container.addTextDisplayComponents(text(lines.join('\n')));
+
+  const free = keys.filter((k) => buyable(userId, k));
+  if (!free.length) return container.addTextDisplayComponents(text('🎉  You own every profile item in the shop.'));
+
+  menuChunks(free).forEach((chunk, index) => {
+    pickMenu(container, index ? `cart_pickprofile_${index + 1}` : 'cart_pickprofile', index ? 'More profile items' : 'Pick profile items to add to your cart', chunk);
+  });
+}
+
+function cartBody(container, userId) {
+  const cart = cartOf(userId);
+  const balance = economy.peek(userId).vb;
+
+  if (!cart.size) {
+    container.addTextDisplayComponents(
+      text(['### 🛒  Your cart', '*Nothing in here yet.* Press **Add to cart** on anything you like in the other tabs.'].join('\n'))
+    );
+    container.addActionRowComponents(
+      new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setCustomId('cart_go:colours:0').setLabel('Start shopping').setEmoji('🛍️').setStyle(ButtonStyle.Primary)
+      )
+    );
+    return;
+  }
+
+  const total = cartTotal(userId);
+  const afford = balance + 1e-9 >= total;
+
+  const lines = [...cart].map(([key, qty]) => {
+    const item = ITEMS[key];
+    return `${item.emoji}  **${item.name}**${qty > 1 ? `  ×${qty}` : ''}  ·  ${economy.fmt(priceOf(key).price * qty)}`;
+  });
+
+  container.addTextDisplayComponents(
+    text(
+      [
+        '### 🛒  Your cart',
+        lines.join('\n'),
+        '',
+        `**Total:** ${economy.fmt(total)}`,
+        `**Your balance:** ${economy.fmt(balance)}`,
+        afford ? `**After checkout:** ${economy.fmt(balance - total)}` : `❌ **You need ${economy.fmt(total - balance)} more.** Remove something or earn more VB.`,
+      ].join('\n')
     )
   );
 
-  container.addTextDisplayComponents(text(`-# ${FOOTER}`));
+  container.addActionRowComponents(
+    new ActionRowBuilder().addComponents(
+      new StringSelectMenuBuilder()
+        .setCustomId('cart_remove')
+        .setPlaceholder('Take something out of your cart')
+        .addOptions(
+          [...cart.keys()].slice(0, 25).map((key) => ({
+            label: ITEMS[key].name.slice(0, 100),
+            value: key,
+            description: 'Remove from cart',
+            emoji: ITEMS[key].emoji,
+          }))
+        )
+    )
+  );
+
+  container.addActionRowComponents(
+    new ActionRowBuilder().addComponents(
+      new ButtonBuilder().setCustomId('cart_checkout').setLabel(`Checkout  ·  ${economy.fmt(total)}`).setEmoji('✅').setStyle(ButtonStyle.Success).setDisabled(!afford),
+      new ButtonBuilder().setCustomId('cart_go:colours:0').setLabel('Keep shopping').setEmoji('🛍️').setStyle(ButtonStyle.Secondary),
+      new ButtonBuilder().setCustomId('cart_clear').setLabel('Clear').setEmoji('🗑️').setStyle(ButtonStyle.Danger)
+    )
+  );
+}
+
+function shopPayload(userId, view = 'colours', notice = null, page = 0) {
+  const keys = (test) => visibleKeys().filter((k) => test(ITEMS[k]));
+
+  return frame(userId, view, notice, (container) => {
+    if (view === 'cart') return cartBody(container, userId);
+
+    if (view === 'perks') return shelf(container, userId, view, '### 🎁  Perks', '', keys((i) => categoryOf(i) === 'perk'), page);
+
+    if (view === 'profile') return profileBody(container, userId, keys((i) => categoryOf(i) === 'profile'));
+
+    if (view === 'roles' || view === 'features') {
+      return shelf(
+        container,
+        userId,
+        'roles',
+        '### 👑  Roles & Perms',
+        'Roles and the features they unlock. Buying one gives you the role.',
+        keys((i) => ['role', 'feature'].includes(categoryOf(i))),
+        page
+      );
+    }
+
+    return colourBody(container, userId, keys((i) => i.type === 'colour'));
+  });
+}
+
+/* ---------- the public embed posted by /item shop ---------- */
+
+function panelPayload(withBanner = true) {
+  const container = new ContainerBuilder().setAccentColor(COLOR);
+  const files = [];
+
+  if (fs.existsSync(BANNER)) {
+    if (withBanner) files.push(new AttachmentBuilder(BANNER, { name: BANNER_NAME }));
+    container.addMediaGalleryComponents(
+      new MediaGalleryBuilder().addItems(new MediaGalleryItemBuilder().setURL(`attachment://${BANNER_NAME}`))
+    );
+  }
+
+  const note = economy.announcement();
+  const discounts = economy.activeDiscounts();
+  const sales = discounts.filter((d) => !d.special);
+  const specials = discounts.filter((d) => d.special && ITEMS[d.target.slice(5)] && !economy.isHidden(d.target.slice(5)));
+
+  container.addTextDisplayComponents(text(['# 🛒  VoidsCove Shop', 'Spend your Void Bucks (VB) on name colours, perks, roles and profile items.'].join('\n')));
+
+  const news = [];
+  if (note) news.push(`📢 ${note.text}\n-# announced by <@${note.by}>`);
+  for (const d of sales) news.push(`🏷️ **${d.percent}% off** ${targetName(d.target)}${ends(d)}`);
+  for (const d of specials) news.push(`⭐ **${ITEMS[d.target.slice(5)].name}** ${d.percent}% off${ends(d)}`);
+
+  if (news.length) {
+    container.addSeparatorComponents(gap()).addTextDisplayComponents(text(['### 📣  Announcements', ...news].join('\n')));
+  }
+
+  container
+    .addSeparatorComponents(gap())
+    .addTextDisplayComponents(
+      text(['### 📖  How it works', 'Press **Open Shop** below. Add what you like to your cart, then check out. Only you can see your shop and cart.'].join('\n'))
+    )
+    .addSeparatorComponents(new SeparatorBuilder().setDivider(false).setSpacing(SeparatorSpacingSize.Small))
+    .addTextDisplayComponents(
+      text(
+        [
+          '### 💰  How to earn VB',
+          `Chat in the server, count in the counting channel (${COUNTING.reward} VB, once every ${COUNTING.cooldownMs / 3600000} hours) and unlock achievements.`,
+        ].join('\n')
+      )
+    )
+    .addSeparatorComponents(new SeparatorBuilder().setDivider(false).setSpacing(SeparatorSpacingSize.Small))
+    .addTextDisplayComponents(
+      text(['### 🎟️  Discount codes', 'You can buy discount codes for our services (build, dig and tree gear).'].join('\n'))
+    )
+    .addSeparatorComponents(gap())
+    .addActionRowComponents(
+      new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setCustomId('cart_open').setLabel('Open Shop').setEmoji('🛍️').setStyle(ButtonStyle.Success),
+        new ButtonBuilder().setCustomId('shop_balance').setLabel('Balance').setEmoji('💰').setStyle(ButtonStyle.Secondary)
+      )
+    )
+    .addTextDisplayComponents(text(`-# ${FOOTER}`));
 
   const payload = { flags: MessageFlags.IsComponentsV2, components: [container], allowedMentions: shop.NO_PINGS };
   if (files.length) payload.files = files;
   return payload;
 }
 
-/* ---------- your cart (only you see it) ---------- */
-
-function cartFrame(build) {
-  const container = new ContainerBuilder().setAccentColor(COLOR);
-  build(container);
-  return { flags: MessageFlags.IsComponentsV2, components: [container], allowedMentions: shop.NO_PINGS };
-}
-
-function cartPayload(userId, notice = null) {
-  const cart = cartOf(userId);
-  const balance = economy.peek(userId).vb;
-
-  return cartFrame((container) => {
-    if (!cart.size) {
-      container.addTextDisplayComponents(
-        text(['### 🛒  Your cart', notice ? `${notice}\n` : null, '*Nothing in here yet.* Pick something in the shop to add it.'].filter(Boolean).join('\n'))
-      );
-      return;
-    }
-
-    const total = cartTotal(userId);
-    const afford = balance + 1e-9 >= total;
-
-    const lines = [...cart].map(([key, qty]) => {
-      const item = ITEMS[key];
-      return `${item.emoji}  **${item.name}**${qty > 1 ? `  ×${qty}` : ''}  ·  ${economy.fmt(priceOf(key).price * qty)}`;
-    });
-
-    container.addTextDisplayComponents(
-      text(
-        [
-          '### 🛒  Your cart',
-          notice,
-          lines.join('\n'),
-          `**Total:** ${economy.fmt(total)}   ·   **Balance:** ${economy.fmt(balance)}`,
-          afford ? null : `❌ You need **${economy.fmt(total - balance)}** more. Remove something or earn more VB.`,
-        ]
-          .filter(Boolean)
-          .join('\n\n')
-      )
-    );
-
-    container.addActionRowComponents(
-      new ActionRowBuilder().addComponents(
-        new StringSelectMenuBuilder()
-          .setCustomId('cart_remove')
-          .setPlaceholder('Take something out')
-          .addOptions(
-            [...cart.keys()].slice(0, 25).map((key) => ({
-              label: ITEMS[key].name.slice(0, 100),
-              value: key,
-              description: 'Remove from cart',
-              emoji: ITEMS[key].emoji,
-            }))
-          )
-      )
-    );
-
-    container.addActionRowComponents(
-      new ActionRowBuilder().addComponents(
-        new ButtonBuilder().setCustomId('cart_checkout').setLabel(`Checkout  ·  ${economy.fmt(total)}`).setEmoji('✅').setStyle(ButtonStyle.Success).setDisabled(!afford),
-        new ButtonBuilder().setCustomId('cart_clear').setLabel('Clear').setEmoji('🗑️').setStyle(ButtonStyle.Danger)
-      )
-    );
-  });
-}
-
 /* ---------- cart actions ---------- */
 
-function addToCart(userId, key) {
+function toggle(userId, key) {
   const item = ITEMS[key];
-  if (!forSale(key)) return { ok: false, line: '❌ That item is not for sale right now.' };
-  if (!countable(key) && ownsItem(userId, key)) return { ok: false, line: `❌ You already own **${shop.label(item)}**.` };
+  if (!forSale(key)) return '❌ That item is not for sale right now.';
+  if (!countable(key) && ownsItem(userId, key)) return `❌ You already own **${shop.label(item)}**.`;
 
   const cart = cartOf(userId);
   const q = cart.get(key) || 0;
 
   if (countable(key)) {
-    if (q >= MAX_QTY) return { ok: false, line: `❌ You can order ${MAX_QTY} of **${item.name}** at most.` };
+    if (q >= MAX_QTY) return `❌ You can order ${MAX_QTY} of **${item.name}** at most.`;
     cart.set(key, q + 1);
-    return { ok: true, line: `✅ Added **${shop.label(item)}**.` };
+    return `✅ Added **${shop.label(item)}** to your cart.`;
   }
 
-  if (q) return { ok: false, line: `**${shop.label(item)}** is already in your cart.` };
+  if (q) {
+    cart.delete(key);
+    return `🗑️ Took **${shop.label(item)}** out of your cart.`;
+  }
 
   cart.set(key, 1);
-  return { ok: true, line: `✅ Added **${shop.label(item)}**.` };
+  return `✅ Added **${shop.label(item)}** to your cart.`;
 }
 
 async function checkout(interaction) {
   const userId = interaction.user.id;
   const cart = cartOf(userId);
 
-  if (!cart.size) return cartPayload(userId, 'Your cart is empty.');
-  if (busy.has(userId)) return cartPayload(userId, 'Hold on, your last order is still going through.');
+  if (!cart.size) return shopPayload(userId, 'cart', 'Your cart is empty.');
+  if (busy.has(userId)) return shopPayload(userId, 'cart', 'Hold on, your last order is still going through.');
 
   busy.add(userId);
 
@@ -277,7 +447,7 @@ async function checkout(interaction) {
     const total = entries.reduce((sum, [key, qty]) => sum + costOf(key, qty), 0);
 
     if (!economy.spendVb(userId, total)) {
-      return cartPayload(userId, `❌ You need ${economy.fmt(total - economy.peek(userId).vb)} more VB.`);
+      return shopPayload(userId, 'cart', `❌ You need ${economy.fmt(total - economy.peek(userId).vb)} more VB.`);
     }
 
     const u = economy.user(userId);
@@ -354,10 +524,11 @@ async function checkout(interaction) {
       out.push(boxSent ? '📬  **Check your DMs** to open your Mystery Box now, or wait and open it later in `/inv`.' : "⚠️  I couldn't DM you. Open your Mystery Box from `/inv` instead.");
     }
 
-    const payload = cartFrame((container) => {
+    const payload = frame(userId, 'receipt', null, (container) => {
       container.addTextDisplayComponents(text(out.join('\n\n')));
       container.addActionRowComponents(
         new ActionRowBuilder().addComponents(
+          new ButtonBuilder().setCustomId('cart_go:colours:0').setLabel('Back to the shop').setEmoji('🛍️').setStyle(ButtonStyle.Primary),
           new ButtonBuilder().setCustomId('shop_inv').setLabel('My Inventory').setEmoji('🎒').setStyle(ButtonStyle.Secondary)
         )
       );
@@ -375,37 +546,59 @@ async function handle(interaction) {
   const id = interaction.customId;
   const userId = interaction.user.id;
 
-  if (interaction.isStringSelectMenu() && id.startsWith('cart_pick:')) {
-    const notice = [...new Set(interaction.values)].map((key) => addToCart(userId, key).line).join('\n');
+  if (interaction.isButton() && id === 'cart_open') {
+    await interaction.reply({ ...shopPayload(userId), flags: MessageFlags.IsComponentsV2 | MessageFlags.Ephemeral });
 
-    await interaction.reply(priv(cartPayload(userId, notice)));
-
-    // Editing the shop message puts the dropdowns back to blank so the same item can be picked again.
+    // Keeps the announcements on the public embed up to date.
     interaction.message.edit(panelPayload(false)).catch(() => {});
     return null;
   }
 
-  if (interaction.isButton() && id === 'cart_view') {
-    return interaction.reply(priv(cartPayload(userId)));
+  if (interaction.isButton()) {
+    if (id.startsWith('cart_tab:') || id.startsWith('cart_go:') || id.startsWith('cart_pg:')) {
+      const [, view, page] = id.split(':');
+      return interaction.update(shopPayload(userId, view, null, Number(page) || 0));
+    }
+
+    if (id.startsWith('cart_add:')) {
+      const [, key, page] = id.split(':');
+      const notice = toggle(userId, key);
+      return interaction.update(shopPayload(userId, ITEMS[key] ? viewOf(key) : 'colours', notice, Number(page) || 0));
+    }
+
+    if (id === 'cart_clear') {
+      cartOf(userId).clear();
+      return interaction.update(shopPayload(userId, 'cart', '🗑️ Cart cleared.'));
+    }
+
+    if (id === 'cart_checkout') {
+      await interaction.deferUpdate();
+      return interaction.editReply(await checkout(interaction));
+    }
   }
 
-  if (interaction.isButton() && id === 'cart_clear') {
-    cartOf(userId).clear();
-    return interaction.update(cartPayload(userId, '🗑️ Cart cleared.'));
-  }
+  if (interaction.isStringSelectMenu() && (id === 'cart_pickcolour' || id.startsWith('cart_pickprofile'))) {
+    const cart = cartOf(userId);
+    let added = 0;
 
-  if (interaction.isButton() && id === 'cart_checkout') {
-    await interaction.deferUpdate();
-    return interaction.editReply(await checkout(interaction));
+    for (const key of interaction.values) {
+      if (!ITEMS[key] || !buyable(userId, key) || cart.has(key)) continue;
+      cart.set(key, 1);
+      added += 1;
+    }
+
+    const what = id === 'cart_pickcolour' ? 'colour' : 'item';
+    const notice = added ? `✅ Added ${added} ${what}${added === 1 ? '' : 's'} to your cart.` : 'Those are already in your cart.';
+    return interaction.update(shopPayload(userId, id === 'cart_pickcolour' ? 'colours' : 'profile', notice));
   }
 
   if (interaction.isStringSelectMenu() && id === 'cart_remove') {
     const key = interaction.values[0];
     cartOf(userId).delete(key);
-    return interaction.update(cartPayload(userId, `🗑️ Took **${ITEMS[key]?.name || 'that item'}** out.`));
+    return interaction.update(shopPayload(userId, 'cart', `🗑️ Took **${ITEMS[key]?.name || 'that item'}** out of your cart.`));
   }
 
-  return interaction.reply(priv({ flags: MessageFlags.IsComponentsV2, components: [new ContainerBuilder().setAccentColor(COLOR).addTextDisplayComponents(text('❌ This shop message is out of date. Use the newest shop message in the channel.'))] }));
+  return null;
 }
 
-module.exports = { panelPayload, cartPayload, handle };
+module.exports = { shopPayload, panelPayload, handle };
