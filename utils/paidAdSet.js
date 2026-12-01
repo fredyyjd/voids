@@ -585,7 +585,11 @@ async function handle(interaction) {
     }
 
     if (id === 'pas_ping_done') {
-      if (!d.pings.length) return interaction.update({ ...pingsPayload(d, 'Add at least one ping first.'), ...eph });
+      // Nothing added yet: use what is picked in the dropdowns right now.
+      if (!d.pings.length) {
+        d.pings.push({ type: d._pingType || 'everyone', count: d._pingCount || 1 });
+        d.schedule.push(null);
+      }
       setS(userId, d);
       return interaction.update({ ...schedulePayload(d, 0), ...eph });
     }
