@@ -590,6 +590,10 @@ async function handle(interaction) {
         d.pings.push({ type: d._pingType || 'everyone', count: d._pingCount || 1 });
         d.schedule.push(null);
       }
+
+      // One set time per ping: 2x @member + 3x @everyone = 5 set times.
+      d.pings = d.pings.flatMap((p) => Array.from({ length: p.count }, () => ({ type: p.type, count: 1 })));
+      d.schedule = d.pings.map(() => null);
       setS(userId, d);
       return interaction.update({ ...schedulePayload(d, 0), ...eph });
     }
@@ -698,6 +702,7 @@ async function handle(interaction) {
         const ad = adStore.get(d.editingAdId);
         if (ad) {
           ad.schedule = d.schedule;
+          ad.pings = d.pings;
           saveAd(d.editingAdId, ad);
         }
         const nextNull = d.schedule.findIndex((s) => s === null);
