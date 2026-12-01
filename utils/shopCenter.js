@@ -34,6 +34,7 @@ const SALE_TARGETS = [
   { label: 'All features', value: 'cat:feature', emoji: '✨' },
   { label: 'All roles', value: 'cat:role', emoji: '👑' },
   { label: 'All profile items', value: 'cat:profile', emoji: '🪪' },
+  { label: 'All discount codes', value: 'cat:discount', emoji: '🎟️' },
 ];
 
 const DANGEROUS = [
