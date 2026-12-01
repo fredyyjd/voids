@@ -18,9 +18,10 @@ const {
 const economy = require('./economy');
 const { COLOR } = require('./theme');
 const { ITEMS, FOOTER, COUNTING } = require('./economyConfig');
-const { ownsItem, grantItem, priceOf, visibleKeys, menuChunks, categoryOf, targetName, applyRole } = require('./shopItems');
+const { ownsItem, grantItem, priceOf, priceText, visibleKeys, menuChunks, categoryOf, targetName, applyRole } = require('./shopItems');
 const shop = require('./shop');
 const mysteryBox = require('./mysteryBox');
+const { giftBox } = require('./discounts');
 
 const BANNER = path.join(__dirname, '..', 'assets', 'voidscove-banner.png');
 const BANNER_NAME = 'voidscove-banner.png';
@@ -32,7 +33,7 @@ const busy = new Set();
 
 const text = (content) => new TextDisplayBuilder().setContent(String(content).slice(0, 3800));
 const gap = () => new SeparatorBuilder().setSpacing(SeparatorSpacingSize.Small);
-const countable = (key) => ['entry', 'pass', 'box'].includes(ITEMS[key]?.type);
+const countable = (key) => ['entry', 'pass', 'box', 'discount'].includes(ITEMS[key]?.type);
 const forSale = (key) => Boolean(ITEMS[key]) && !ITEMS[key].soon && !economy.isHidden(key);
 const buyable = (userId, key) => forSale(key) && (countable(key) || !ownsItem(userId, key));
 
@@ -55,7 +56,7 @@ function viewOf(key) {
   const item = ITEMS[key];
   if (item?.type === 'colour') return 'colours';
   const category = categoryOf(item || {});
-  if (category === 'perk') return 'perks';
+  if (category === 'perk' || category === 'discount') return 'perks';
   return category === 'profile' ? 'profile' : 'roles';
 }
 
@@ -121,7 +122,7 @@ function frame(userId, view, notice, build) {
 
   const header = [
     '# 🛒  VoidsCove Shop',
-    '-# Name colours, perks and profile items. Pay with Void Bucks.',
+    '-# Name colours, perks, discount codes and profile items. Pay with Void Bucks.',
     `💰  **${economy.fmt(economy.peek(userId).vb)}**   ·   🛒  **${count}** in your cart`,
   ];
 
@@ -226,6 +227,23 @@ function pickMenu(container, id, placeholder, free) {
   );
 }
 
+function discountBlock(container, userId) {
+  const keys = visibleKeys().filter((k) => ITEMS[k].type === 'discount' && !ITEMS[k].soon);
+  if (!keys.length) return;
+
+  const lines = [
+    '### 🎟️  Discount Codes',
+    '-# One-time codes for build, dig and tree gear services. Your code is sent to your DMs after checkout.',
+    ...keys.map((k) => {
+      const q = cartOf(userId).get(k);
+      return `${ITEMS[k].emoji}  **${ITEMS[k].name}**  ·  ${priceText(k)}${q ? `   🛒 ×${q}` : ''}`;
+    }),
+  ];
+
+  container.addSeparatorComponents(gap()).addTextDisplayComponents(text(lines.join('\n')));
+  pickMenu(container, 'cart_pickdisc', 'Pick a discount code to add to your cart', keys);
+}
+
 function profileBody(container, userId, keys) {
   const groups = [
     ['Badges', 'badge'],
@@ -326,7 +344,10 @@ function shopPayload(userId, view = 'colours', notice = null, page = 0) {
   return frame(userId, view, notice, (container) => {
     if (view === 'cart') return cartBody(container, userId);
 
-    if (view === 'perks') return shelf(container, userId, view, '### 🎁  Perks', '', keys((i) => categoryOf(i) === 'perk'), page);
+    if (view === 'perks') {
+      shelf(container, userId, view, '### 🎁  Perks', '', keys((i) => categoryOf(i) === 'perk'), page);
+      return discountBlock(container, userId);
+    }
 
     if (view === 'profile') return profileBody(container, userId, keys((i) => categoryOf(i) === 'profile'));
 
@@ -391,7 +412,7 @@ function panelPayload(withBanner = true) {
     )
     .addSeparatorComponents(new SeparatorBuilder().setDivider(false).setSpacing(SeparatorSpacingSize.Small))
     .addTextDisplayComponents(
-      text(['### 🎟️  Discount codes', 'You can buy discount codes for our services (build, dig and tree gear).'].join('\n'))
+      text(['### 🎟️  Discount codes', 'You can buy discount codes for our services (build, dig and tree gear) in the **Perks** tab. 10% off is 50 VB, up to 70% off.'].join('\n'))
     )
     .addSeparatorComponents(gap())
     .addActionRowComponents(
@@ -455,6 +476,7 @@ async function checkout(interaction) {
     const bad = [];
     let refunded = 0;
     let boxesBought = 0;
+    const codes = [];
 
     const refund = (key, qty, reason) => {
       const cost = costOf(key, qty);
@@ -502,6 +524,7 @@ async function checkout(interaction) {
 
         const name = qty > 1 ? `${qty}× ${item.emoji}  **${item.name}**` : `${item.emoji}  **${item.name}**`;
         if (result.boxes) boxesBought += result.boxes;
+        if (result.codes) codes.push(...result.codes);
         good.push(name);
       } catch (err) {
         if (!(err instanceof shop.ShopError)) console.error('[shop] checkout failed:', err);
@@ -520,6 +543,14 @@ async function checkout(interaction) {
     out.push(`**Paid:** −${economy.fmt(paid)}\n**New balance:** ${economy.fmt(economy.peek(userId).vb)}`);
     if (colours.length && good.some((l) => l.includes('colour'))) out.push('-# Swap colours any time in `/inv`.');
     if (entries.some(([key]) => categoryOf(ITEMS[key]) === 'profile') && good.length) out.push('-# Pick your title and theme with `/voidscove`, then Edit Profile.');
+    if (codes.length) {
+      let dmOk = true;
+      for (const entry of codes) await interaction.user.send(giftBox(entry)).catch(() => { dmOk = false; });
+
+      out.push(
+        ['🎟️  **Your discount code' + (codes.length === 1 ? '' : 's') + '**', codes.map((c) => `\`${c.code}\`  ·  ${c.percent}% off`).join('\n'), dmOk ? '-# Also sent to your DMs. Each code works once.' : "-# I couldn't DM you, so save this now. Each code works once."].join('\n')
+      );
+    }
     if (boxesBought) {
       out.push(boxSent ? '📬  **Check your DMs** to open your Mystery Box now, or wait and open it later in `/inv`.' : "⚠️  I couldn't DM you. Open your Mystery Box from `/inv` instead.");
     }
@@ -590,6 +621,11 @@ async function handle(interaction) {
     const what = id === 'cart_pickcolour' ? 'colour' : 'item';
     const notice = added ? `✅ Added ${added} ${what}${added === 1 ? '' : 's'} to your cart.` : 'Those are already in your cart.';
     return interaction.update(shopPayload(userId, id === 'cart_pickcolour' ? 'colours' : 'profile', notice));
+  }
+
+  if (interaction.isStringSelectMenu() && id === 'cart_pickdisc') {
+    const lines = interaction.values.map((key) => toggle(userId, key));
+    return interaction.update(shopPayload(userId, 'perks', lines.join('\n')));
   }
 
   if (interaction.isStringSelectMenu() && id === 'cart_remove') {
