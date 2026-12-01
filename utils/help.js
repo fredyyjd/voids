@@ -17,7 +17,7 @@ const PAGES = {
     blurb:
       '**VB = Void Bucks.** Earn VB by chatting, counting and unlocking achievements, then spend it in the item shop. Spamming or farming VB gets your VB reset, your earn rate cut by 35% and then timeouts, a kick and a ban.',
     lines: [
-      ['/item shop', 'Post the item shop in the channel. Everyone adds to their own cart there  ·  *max perms*'],
+      ['/item shop', 'Post the VoidsCove shop in the channel. Press Open Shop to browse and buy'],
       ['/inv', 'See your VB, colours, items and badges, and wear a colour'],
       ['/vb balance [user]', 'Check your VB or someone else\'s'],
       ['/achievements [user]', 'See your achievements or someone else\'s'],
