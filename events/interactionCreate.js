@@ -572,7 +572,12 @@ function findTicketCategory(categoryId) {
       String(category.id) === String(categoryId)
   );
 
-  return serviceCategory || null;
+  if (serviceCategory) return serviceCategory;
+
+  // Hidden categories (spawner buy / sell) - opened from their own panel, not the dropdown.
+  return (config.hiddenCategories || []).find(
+    (category) => String(category.id) === String(categoryId)
+  ) || null;
 }
 
 
