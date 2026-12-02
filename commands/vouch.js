@@ -80,7 +80,7 @@ module.exports = {
         .setDescription("See someone's vouches")
         .addUserOption((o) => o.setName('user').setDescription('Who to look up').setRequired(true))
     )
-    .addSubcommand((s) => s.setName('center').setDescription('Open the vouch center (admin)')),
+    .addSubcommand((s) => s.setName('center').setDescription('Open the vouch center')),
 
   async execute(interaction) {
     const sub = interaction.options.getSubcommand();
