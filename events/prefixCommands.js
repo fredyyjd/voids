@@ -484,7 +484,7 @@ async function runConCenter(ctx) {
     '`v!con multiban <id1> <id2> …` — ban multiple users',
     '`v!con unban <id1> <id2> …` — unban multiple users',
     '`v!con say <channel id> <text>` — make the bot send a message',
-    '`v!con dm <user id> <message>` — DM a user (1 minute cooldown)',
+    '`v!con dm <user id> <message>` — DM a user (10 second cooldown)',
     '`v!con leave <server id>` — make the bot leave a server',
     '`v!con pull` — git pull the latest code (no restart)',
     '`v!con update` — git pull then restart the bot',
@@ -818,8 +818,8 @@ async function runConSay(ctx) {
   return { embed: conEmbed('📣 Say — Control Panel', [`Sent in <#${channelId}>.`, sent.url], GREEN) };
 }
 
-// v!con dm <user id> <message>  (1 minute cooldown per use)
-const DM_COOLDOWN_MS = 60 * 1000;
+// v!con dm <user id> <message>  (10 second cooldown per use)
+const DM_COOLDOWN_MS = 10 * 1000;
 let lastConDm = 0;
 
 async function runConDm(ctx) {
@@ -845,7 +845,7 @@ async function runConDm(ctx) {
   if (!sent) return { embed: conEmbed('❌ DM failed', [`Could not DM <@${userId}> (\`${user.tag}\`). Their DMs are probably closed.`], RED) };
 
   const preview = text.length > 300 ? `${text.slice(0, 300)}…` : text;
-  return { embed: conEmbed('✉️ DM sent — Control Panel', [`**To:** <@${userId}> (\`${user.tag}\`)`, '', preview.replace(/```/g, '`\u200b``'), '', '-# Next DM available in 1 minute'], GREEN) };
+  return { embed: conEmbed('✉️ DM sent — Control Panel', [`**To:** <@${userId}> (\`${user.tag}\`)`, '', preview.replace(/```/g, '`\u200b``'), '', '-# Next DM available in 10 seconds'], GREEN) };
 }
 
 // v!con leave <server id>
