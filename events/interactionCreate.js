@@ -1155,9 +1155,11 @@ module.exports = {
             .setTitle('ℹ️ How it works')
             .addFields(
               { name: '1️⃣  Pick', value: 'Choose **Build** or **Dig**. A private ticket opens.', inline: false },
-              { name: '2️⃣  Pay', value: 'Payment is **manual** — it is **not** automatic. In-game, run:\n`/bal voidscove`\n`/pay voidscove <amount>`\n`/bal voidscove`\nThen tell staff in your ticket so they can confirm it.', inline: false },
-              { name: '3️⃣  Build', value: 'A builder claims your ticket and gets to work.', inline: false },
-              { name: '4️⃣  Confirm', value: 'Tell us you received it and (optionally) leave a review.', inline: false },
+              { name: '2️⃣  Builder claims', value: 'A builder claims your ticket and goes over what you want.', inline: false },
+              { name: '3️⃣  Price', value: 'The builder tells you the price. Agree on it before you pay.', inline: false },
+              { name: '4️⃣  Pay', value: 'Payment is **manual** — it is **not** automatic. Once the price is agreed, run in-game:\n`/bal voidscove`\n`/pay voidscove <amount>`\n`/bal voidscove`\nThen tell the builder in your ticket so they can confirm it.', inline: false },
+              { name: '5️⃣  Build', value: 'Once payment is confirmed, the builder gets to work.', inline: false },
+              { name: '6️⃣  Confirm', value: 'Tell us you received it and (optionally) leave a review.', inline: false },
               { name: '💬  Need help?', value: 'Ask in your ticket — staff are notified as soon as it opens.', inline: false }
             )
             .setFooter({ text: 'Voids Services' });
