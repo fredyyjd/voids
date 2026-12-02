@@ -8,7 +8,6 @@ const {
 } = require('discord.js');
 const { COLOR } = require('../utils/theme');
 const tracker = require('../utils/vouchTracker');
-const scamUtil = require('../utils/scamVouch');
 const { isAdmin } = require('../utils/permissions');
 
 const PER_PAGE = 8;
@@ -81,109 +80,13 @@ module.exports = {
         .setDescription("See someone's vouches")
         .addUserOption((o) => o.setName('user').setDescription('Who to look up').setRequired(true))
     )
-    .addSubcommandGroup((g) =>
-      g
-        .setName('center')
-        .setDescription('Vouch center (admin only)')
-        .addSubcommand((s) =>
-          s
-            .setName('info')
-            .setDescription("See a user's vouch + scam count")
-            .addUserOption((o) => o.setName('user').setDescription('User to look up').setRequired(true))
-        )
-        .addSubcommand((s) => s.setName('server-total').setDescription('Total vouches in the server'))
-        .addSubcommand((s) =>
-          s
-            .setName('remove-vouch')
-            .setDescription('Remove all vouches from a user')
-            .addUserOption((o) => o.setName('user').setDescription('User to clear').setRequired(true))
-        )
-        .addSubcommand((s) =>
-          s
-            .setName('remove-scam')
-            .setDescription('Remove one scam record (roles come off when it was their last)')
-            .addUserOption((o) => o.setName('user').setDescription('User to clear').setRequired(true))
-        )
-    ),
+    .addSubcommand((s) => s.setName('center').setDescription('Open the vouch center (admin)')),
 
   async execute(interaction) {
-    /* ---------- center (admin) ---------- */
-    if (interaction.options.getSubcommandGroup(false) === 'center') {
-      if (!interaction.member?.permissions?.has('Administrator') && !isAdmin(interaction.member)) {
-        return interaction.reply({ content: "You can't use this.", flags: MessageFlags.Ephemeral });
-      }
-
-      const csub = interaction.options.getSubcommand();
-      const eph = MessageFlags.Ephemeral;
-
-      if (csub === 'info') {
-        const user = interaction.options.getUser('user');
-        const vouches = tracker.vouchesFor(user.id);
-        const scams = scamUtil.scamRecordsFor(user.id);
-
-        const embed = new EmbedBuilder()
-          .setColor(COLOR)
-          .setTitle(`Vouch Center - ${user.username}`)
-          .setThumbnail(user.displayAvatarURL())
-          .addFields(
-            { name: 'Vouches received', value: `**${vouches.length}**`, inline: true },
-            { name: 'Scam reports accepted', value: `**${scams.length}**`, inline: true }
-          );
-
-        if (scams.length) {
-          const lines = scams.slice(-5).reverse().map((r, i) =>
-            `**${i + 1}.** reported by <@${r.reporterId}> - <t:${Math.floor(r.ts / 1000)}:R>\n> ${(r.proof || 'no proof stored').slice(0, 150)}`
-          );
-          embed.addFields({ name: 'Scam records (latest 5)', value: lines.join('\n\n') });
-        }
-
-        return interaction.reply({ embeds: [embed], flags: eph });
-      }
-
-      if (csub === 'server-total') {
-        return interaction.reply({
-          embeds: [
-            new EmbedBuilder()
-              .setColor(COLOR)
-              .setTitle('Server Vouch Total')
-              .setDescription(`**${tracker.totalVouches()}** vouches recorded across the server.`),
-          ],
-          flags: eph,
-        });
-      }
-
-      if (csub === 'remove-vouch') {
-        const user = interaction.options.getUser('user');
-        const removed = tracker.removeVouchesFor(user.id);
-        return interaction.reply({
-          embeds: [
-            new EmbedBuilder()
-              .setColor(0xED4245)
-              .setDescription(`Removed **${removed}** vouch${removed === 1 ? '' : 'es'} from <@${user.id}>.`),
-          ],
-          flags: eph,
-        });
-      }
-
-      // remove-scam: one record at a time, roles only come off with the last one
-      await interaction.deferReply({ flags: eph });
-      const user = interaction.options.getUser('user');
-      const res = await scamUtil.removeOneScam(interaction.guild, user.id);
-
-      let text;
-      if (!res.hadRecord && !res.rolesRemoved) {
-        text = `<@${user.id}> has no scam records and no scam roles.`;
-      } else if (res.remaining > 0) {
-        text = `Removed **1** scam record from <@${user.id}>. They still have **${res.remaining}** left, so they **keep** the scam roles.`;
-      } else {
-        text = `Removed their last scam record from <@${user.id}>.` +
-          (res.rolesRemoved ? ' Scammer + Not Trusted roles taken off.' : ' They had no scam roles on them.');
-      }
-
-      return interaction.editReply({ embeds: [new EmbedBuilder().setColor(0xED4245).setDescription(text)] });
-    }
-
     const sub = interaction.options.getSubcommand();
+
+    /* ---------- center ---------- */
+    if (sub === 'center') return require('../utils/vouchCenter').open(interaction);
 
     /* ---------- lb ---------- */
     if (sub === 'lb') {
