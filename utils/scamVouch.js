@@ -23,6 +23,27 @@ const CROSS_EMOJI   = '<:red_x_head:1573510477215174869>';
 // reporter id -> { scammerId, scammerTag, originalMsgId, guildId, channelId, dmMsg, dmMsgId, timeoutHandle }
 const sessions = new Map();
 
+// accepted scam records: scammerId -> [{ reporterId, proof, ts }]
+const scamRecords = new Map();
+
+function addScamRecord(scammerId, reporterId, proof) {
+  if (!scamRecords.has(scammerId)) scamRecords.set(scammerId, []);
+  scamRecords.get(scammerId).push({ reporterId, proof, ts: Date.now() });
+}
+
+function scamRecordsFor(userId) {
+  return scamRecords.get(userId) || [];
+}
+
+function removeScamFor(userId) {
+  const count = (scamRecords.get(userId) || []).length;
+  scamRecords.delete(userId);
+  return count;
+}
+
+// temp store: `${scammerId}:${reporterId}` -> proof string (cleared on accept/deny)
+const pendingProof = new Map();
+
 const SCAM_VOUCH_RE = /scam[\s_-]*vouch\w*/i;
 
 function parseScamVouch(message) {
@@ -210,6 +231,18 @@ async function handleProofSubmit(interaction) {
   const comment = interaction.fields.getTextInputValue('sv_comment_text') || '';
 
   const sess = sessions.get(reporterId) || {};
+
+  // Disable the DM confirm embed so they can't spam re-submit
+  if (sess.dmMsg) {
+    await sess.dmMsg.edit({
+      embeds: [new EmbedBuilder()
+        .setColor(0x57f287)
+        .setTitle('✅ Report Submitted')
+        .setDescription('Your scam report has been sent to staff. You\'ll be notified of the outcome.')],
+      components: [],
+    }).catch(() => {});
+  }
+
   clearSession(reporterId);
 
   const ch = interaction.client.channels.cache.get(SCAM_LOG_CHANNEL);
@@ -250,6 +283,7 @@ async function handleProofSubmit(interaction) {
       .setStyle(ButtonStyle.Danger)
   );
 
+  pendingProof.set(`${scammerId}:${reporterId}`, proof);
   await reviewCh.send({ embeds: [embed], components: [row] });
 
   await interaction.reply({
@@ -276,6 +310,10 @@ async function handleStaffAccept(interaction) {
   } catch (err) {
     roleMentions = `role error: ${err.message}`;
   }
+
+  const proof = pendingProof.get(`${scammerId}:${reporterId}`) || '';
+  pendingProof.delete(`${scammerId}:${reporterId}`);
+  addScamRecord(scammerId, reporterId, proof);
 
   // Update the staff review embed so it can't be double-clicked
   const acceptEmbed = new EmbedBuilder()
@@ -326,6 +364,7 @@ async function handleStaffAccept(interaction) {
 // ─── Step 4b: Staff Deny ─────────────────────────────────────────────────────
 async function handleStaffDeny(interaction) {
   const [, scammerId, reporterId] = interaction.customId.split(':');
+  pendingProof.delete(`${scammerId}:${reporterId}`);
 
   const denyEmbed = new EmbedBuilder()
     .setColor(0xED4245)
@@ -367,4 +406,6 @@ module.exports = {
   handleProofSubmit,
   handleStaffAccept,
   handleStaffDeny,
+  scamRecordsFor,
+  removeScamFor,
 };
