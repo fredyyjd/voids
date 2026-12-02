@@ -1,4 +1,4 @@
-\// Everything you might want to tune for Void Bucks (VB) lives here.
+// Everything you might want to tune for Void Bucks (VB) lives here.
 
 module.exports = {
   CURRENCY: 'VB',
