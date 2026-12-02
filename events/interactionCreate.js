@@ -1778,6 +1778,36 @@ module.exports = {
 
 
         /* =================================================
+           SPAWNER PANEL BUTTONS — open sell or buy ticket
+        ================================================= */
+
+        if (
+          interaction.customId === 'spawner_open_sell' ||
+          interaction.customId === 'spawner_open_buy'
+        ) {
+          const catId = interaction.customId === 'spawner_open_sell' ? 'spawner_sell' : 'spawner_buy';
+          const category = findTicketCategory(catId);
+
+          if (!category) {
+            return interaction.reply({ content: 'Ticket category not found.', flags: 64 });
+          }
+
+          const limitMessage = getTicketLimitMessage(interaction.guild, interaction.user.id);
+          if (limitMessage) {
+            return interaction.reply({ content: limitMessage, flags: 64 });
+          }
+
+          if (Array.isArray(category.questions) && category.questions.length > 0) {
+            await interaction.showModal(buildQuestionsModal(category));
+            return;
+          }
+
+          await createTicket(interaction, catId);
+          return;
+        }
+
+
+        /* =================================================
            TICKET CLAIM
         ================================================= */
 
