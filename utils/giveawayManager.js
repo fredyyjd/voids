@@ -252,7 +252,7 @@ function buildGiveawayEmbed(giveaway) {
   return embed;
 }
 
-function buildJoinRow(entrantCount = 0, disabled = false) {
+function buildJoinRow(entrantCount = 0, disabled = false, claim = null) {
   const button = new ButtonBuilder().setCustomId('giveaway_join');
 
   if (disabled) {
@@ -264,7 +264,15 @@ function buildJoinRow(entrantCount = 0, disabled = false) {
       .setStyle(ButtonStyle.Primary);
   }
 
-  return new ActionRowBuilder().addComponents(button);
+  const row = new ActionRowBuilder().addComponents(button);
+
+  // Once winners exist, the Claim Prize button sits right next to the join button.
+  // claim = { messageId, giveaway }
+  if (disabled && claim && (claim.giveaway?.winners || []).length) {
+    row.addComponents(buildClaimRow(claim.messageId, claim.giveaway).components[0]);
+  }
+
+  return row;
 }
 
 // Shown ephemerally to a user right after they join, so they have a quick
@@ -441,16 +449,7 @@ async function announceWinners(client, channel, messageId) {
     origMsg = await channel.messages.fetch(messageId);
     await origMsg.edit({
       embeds: [buildGiveawayEmbed(giveaway)],
-      components: [
-        buildJoinRow((giveaway.entrants || []).length, true),
-        new ActionRowBuilder().addComponents(
-          new ButtonBuilder()
-            .setCustomId(`giveaway_prize_claim_${messageId}`)
-            .setLabel('Claim Prize')
-            .setEmoji('🎁')
-            .setStyle(ButtonStyle.Success)
-        ),
-      ],
+      components: [buildJoinRow((giveaway.entrants || []).length, true, { messageId, giveaway })],
     });
   } catch (err) {
     console.error('[announceWinners] could not edit original message:', err.message);
@@ -728,6 +727,100 @@ function pickWinners(entrants, count, extra = []) {
 }
 
 
+/* =========================================================
+   YOUR STATS (shown when you join / press Join again)
+========================================================= */
+
+const ticketsFor = (giveaway, id) => 1 + Math.min(extraUsed(giveaway, id), MAX_EXTRA_PER_GIVEAWAY);
+
+// Chance that `userId` ends up as one of the winners with the entries as they are right now.
+function winChance(giveaway, userId) {
+  const entrants = giveaway.entrants || [];
+  const n = entrants.length;
+  if (!entrants.includes(userId) || !n) return 0;
+
+  const count = Math.min(isSplitSteal(giveaway) ? 2 : giveaway.winnerCount || 1, n);
+  if (count >= n) return 1;
+
+  const weights = entrants.map((id) => ticketsFor(giveaway, id));
+  const mine = ticketsFor(giveaway, userId);
+  const total = weights.reduce((a, b) => a + b, 0);
+
+  if (count === 1) return mine / total; // exact
+  if (weights.every((w) => w === weights[0])) return count / n; // exact
+
+  // Several winners with different tickets: simulate the same draw pickWinners() does.
+  const trials = Math.max(500, Math.min(5000, Math.floor(2e7 / (n * count))));
+  const myIndex = entrants.indexOf(userId);
+  let wins = 0;
+  for (let t = 0; t < trials; t++) {
+    const w = weights.slice();
+    let sum = total;
+    for (let k = 0; k < count; k++) {
+      let roll = Math.random() * sum;
+      let idx = 0;
+      for (; idx < n - 1; idx++) {
+        if (w[idx] === 0) continue;
+        roll -= w[idx];
+        if (roll < 0) break;
+      }
+      if (idx === myIndex) { wins++; break; }
+      sum -= w[idx];
+      w[idx] = 0;
+    }
+  }
+  return wins / trials;
+}
+
+const fmtPct = (p) => {
+  const v = p * 100;
+  if (v >= 99.95) return '100%';
+  if (v >= 10) return `${v.toFixed(1).replace(/\.0$/, '')}%`;
+  if (v >= 1) return `${v.toFixed(1)}%`;
+  return `${v.toFixed(2)}%`;
+};
+
+function giveawayStats(giveaway, userId) {
+  const entrants = giveaway.entrants || [];
+  const used = extraUsed(giveaway, userId);
+  const chance = winChance(giveaway, userId);
+  const totalTickets = entrants.reduce((a, id) => a + ticketsFor(giveaway, id), 0);
+
+  let next = null;
+  if (used < MAX_EXTRA_PER_GIVEAWAY && entrants.includes(userId)) {
+    next = winChance({ ...giveaway, extra: [...(giveaway.extra || []), userId] }, userId);
+  }
+
+  return {
+    chance,
+    next,
+    used,
+    tickets: ticketsFor(giveaway, userId),
+    totalTickets,
+    entrants: entrants.length,
+    winners: isSplitSteal(giveaway) ? 2 : giveaway.winnerCount || 1,
+    position: entrants.indexOf(userId) + 1,
+  };
+}
+
+function statsLines(giveaway, userId, justJoined) {
+  const st = giveawayStats(giveaway, userId);
+  const oneIn = st.chance > 0 && st.chance < 1 ? `  *(about 1 in ${Math.max(2, Math.round(1 / st.chance))})*` : '';
+  const ts = giveaway.endTimestamp ? Math.floor(giveaway.endTimestamp / 1000) : null;
+
+  const lines = [
+    `### 📊 Your stats${justJoined ? ' right now' : ''}`,
+    `> 🎯 **Chance to win:** ${fmtPct(st.chance)}${oneIn}`,
+    `> 🎟️ **Your extra entries:** ${st.used} / ${MAX_EXTRA_PER_GIVEAWAY}`,
+    `> 👥 **Entrants:** ${st.entrants} (${st.totalTickets} entries total)   🏆 **Winners:** ${st.winners}`,
+    `> #️⃣ **You joined as:** #${st.position}`,
+  ];
+  if (ts) lines.push(`> ⏰ **Ends:** <t:${ts}:R>`);
+  if (st.next !== null) lines.push(`> ➕ **With +1 extra entry:** ${fmtPct(st.next)}`);
+  lines.push('-# Odds change as more people join.');
+  return lines;
+}
+
 // What someone sees when they press Join. Handles the extra entry choice.
 function buildAlreadyJoinedPayload(messageId, giveaway, userId, { justJoined = false, notice = null } = {}) {
   const used = extraUsed(giveaway, userId);
@@ -746,6 +839,8 @@ function buildAlreadyJoinedPayload(messageId, giveaway, userId, { justJoined = f
 
   if (notice) lines.push(notice, '');
   lines.push(head);
+
+  lines.push('', ...statsLines(giveaway, userId, justJoined));
 
   if (used > 0) lines.push('', `🎟️ Extra entries used here: **${used} / ${max}**  ·  **${1 + used}×** chance`);
 
@@ -885,26 +980,9 @@ async function refreshClaimButton(client, messageId) {
       (giveaway.winners || []).every((id) => (giveaway.claimed || []).includes(id));
     const expired = claimExpired(giveaway);
 
-    const claimBtn = new ButtonBuilder()
-      .setCustomId(`giveaway_prize_claim_${messageId}`)
-      .setEmoji('🎁');
-
-    if (allClaimed) {
-      claimBtn.setLabel('Claimed').setStyle(ButtonStyle.Secondary).setDisabled(true);
-    } else if (expired) {
-      claimBtn.setLabel('Claim Time Up').setStyle(ButtonStyle.Secondary).setDisabled(true);
-    } else {
-      const claimed = (giveaway.claimed || []).filter((id) => (giveaway.winners || []).includes(id));
-      const progress = (giveaway.winners || []).length > 1 && claimed.length ? ` (${claimed.length}/${giveaway.winners.length})` : '';
-      claimBtn.setLabel(`Claim Prize${progress}`).setStyle(ButtonStyle.Success);
-    }
-
     await message.edit({
       embeds: [buildGiveawayEmbed(giveaway)],
-      components: [
-        buildJoinRow((giveaway.entrants || []).length, true),
-        new ActionRowBuilder().addComponents(claimBtn),
-      ],
+      components: [buildJoinRow((giveaway.entrants || []).length, true, { messageId, giveaway })],
     }).catch((err) => console.error('Failed to update giveaway embed:', err.message));
 
     await refreshClaimDms(client, messageId, giveaway);
@@ -1131,7 +1209,7 @@ async function resolveSplitSteal(client, messageId) {
     if (message) {
       await message.edit({
         embeds: [buildGiveawayEmbed(giveaway)],
-        components: [buildJoinRow((giveaway.entrants || []).length, true)],
+        components: [buildJoinRow((giveaway.entrants || []).length, true, { messageId, giveaway })],
       });
     }
 
@@ -1209,6 +1287,8 @@ module.exports = {
   buildLeaveRow,
   buildAlreadyJoinedPayload,
   extraUsed,
+  giveawayStats,
+  winChance,
   buildClaimRow,
   buildChoicePayload,
   describeOutcome,
