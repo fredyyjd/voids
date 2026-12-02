@@ -2,9 +2,12 @@
 //
 // Step 1 (from performClose): DM opener "was it completed?" Yes / No / Didn't Order
 // Step 2 (Yes): pick Build or Dig
-// Step 3: pick 1-5 stars  
+// Step 3: pick 1-5 stars
 // Step 4: comment modal (optional)
-// Step 5: post review embed to REVIEW_LOG_CHANNEL
+// Step 5: post review embed to REVIEW_LOG_CHANNEL, DM turns into a thank-you
+//
+// A review can only be sent ONCE per DM — after it is sent (or dismissed) the
+// buttons are removed, and old buttons just say "already submitted".
 
 const {
   EmbedBuilder,
@@ -18,61 +21,93 @@ const {
 
 const REVIEW_LOG_CHANNEL = '1577493609110962276';
 
-// In-flight sessions: userId -> { ticketName, serviceType, stars, closedAt }
+const BLUE = 0x3b82f6;
+const GREEN = 0x57f287;
+const RED = 0xed4245;
+
+const RATING_WORD = { 1: 'Very bad', 2: 'Bad', 3: 'Okay', 4: 'Good', 5: 'Excellent' };
+const RATING_COLOR = { 1: 0xed4245, 2: 0xf97316, 3: 0xfacc15, 4: 0x84cc16, 5: 0x57f287 };
+
+// In-flight sessions: userId -> { ticketName, serviceType, stars, step, message }
 const pending = new Map();
+
+const stars = (n) => '★'.repeat(n) + '☆'.repeat(5 - n);
+const serviceLabel = (t) => (t === 'build' ? '🏗️ Build' : '⛏️ Dig');
 
 // ─── Step 1: DM after ticket closes ──────────────────────────────────────────
 async function sendReviewRequest(client, openerUser, ticketChannelName) {
   const dm = await openerUser.createDM().catch(() => null);
   if (!dm) return;
 
-  pending.set(openerUser.id, { ticketName: ticketChannelName, closedAt: Date.now() });
-
   const embed = new EmbedBuilder()
-    .setColor(0x3B82F6)
-    .setTitle('Was your service completed?')
+    .setColor(BLUE)
+    .setTitle('How did we do?')
     .setDescription(
-      `Your ticket **#${ticketChannelName}** was just closed.\n\n` +
-      `Please let us know how it went!`
-    );
+      `Your ticket **#${ticketChannelName}** was just closed.\n` +
+      `Was your service completed?\n\n` +
+      `-# Takes 10 seconds and helps us a lot.`
+    )
+    .setFooter({ text: 'Voids Services' });
 
   const row = new ActionRowBuilder().addComponents(
     new ButtonBuilder()
       .setCustomId(`srev_done:${openerUser.id}`)
-      .setLabel('✅ Yes — completed')
+      .setLabel('Yes, completed')
+      .setEmoji('✅')
       .setStyle(ButtonStyle.Success),
     new ButtonBuilder()
       .setCustomId(`srev_no:${openerUser.id}`)
-      .setLabel('❌ No — not finished')
+      .setLabel('Not finished')
+      .setEmoji('❌')
       .setStyle(ButtonStyle.Danger),
     new ButtonBuilder()
       .setCustomId(`srev_didntorder:${openerUser.id}`)
-      .setLabel('🚫 Didn\'t Order')
+      .setLabel("Didn't order")
+      .setEmoji('🚫')
       .setStyle(ButtonStyle.Secondary)
   );
 
-  await dm.send({ embeds: [embed], components: [row] }).catch(() => {});
+  const sent = await dm.send({ embeds: [embed], components: [row] }).catch(() => null);
+  if (!sent) return;
+
+  pending.set(openerUser.id, { ticketName: ticketChannelName, closedAt: Date.now(), step: 'start', message: sent });
+}
+
+// Old / already-used buttons: remove them and say so (never start a second review).
+async function expired(interaction) {
+  const embed = new EmbedBuilder()
+    .setColor(0x2b2d31)
+    .setDescription('✅ This review was already sent (or has expired). Thanks!');
+  await interaction.update({ embeds: [embed], components: [] }).catch(() => {});
+  return null;
+}
+
+async function getSession(interaction, uid) {
+  if (interaction.user.id !== uid) {
+    await interaction.reply({ content: 'This is not your review.', flags: 64 }).catch(() => {});
+    return null;
+  }
+  const sess = pending.get(uid);
+  if (!sess) return expired(interaction);
+  return sess;
 }
 
 // ─── Step 2: Type picker ──────────────────────────────────────────────────────
 async function sendTypePicker(interaction) {
-  const uid  = interaction.user.id;
-  const sess = pending.get(uid) || {};
-  pending.set(uid, { ...sess, step: 'type' });
+  const uid = interaction.user.id;
+  const sess = await getSession(interaction, uid);
+  if (!sess) return;
+  pending.set(uid, { ...sess, step: 'type', message: interaction.message });
 
   const embed = new EmbedBuilder()
-    .setColor(0x3B82F6)
-    .setTitle('What service did you order?');
+    .setColor(BLUE)
+    .setTitle('What did you order?')
+    .setDescription('Pick the service you want to rate.\n\n-# Step 1 of 2')
+    .setFooter({ text: 'Voids Services' });
 
   const row = new ActionRowBuilder().addComponents(
-    new ButtonBuilder()
-      .setCustomId(`srev_type:${uid}:build`)
-      .setLabel('🏗️ Build')
-      .setStyle(ButtonStyle.Primary),
-    new ButtonBuilder()
-      .setCustomId(`srev_type:${uid}:dig`)
-      .setLabel('⛏️ Dig')
-      .setStyle(ButtonStyle.Primary)
+    new ButtonBuilder().setCustomId(`srev_type:${uid}:build`).setLabel('Build').setEmoji('🏗️').setStyle(ButtonStyle.Primary),
+    new ButtonBuilder().setCustomId(`srev_type:${uid}:dig`).setLabel('Dig').setEmoji('⛏️').setStyle(ButtonStyle.Primary)
   );
 
   await interaction.update({ embeds: [embed], components: [row] });
@@ -80,30 +115,32 @@ async function sendTypePicker(interaction) {
 
 // ─── Step 3: Star picker ──────────────────────────────────────────────────────
 async function sendStarPicker(interaction, uid, serviceType) {
-  const sess = pending.get(uid) || {};
-  pending.set(uid, { ...sess, serviceType, step: 'stars' });
-
-  const label = serviceType === 'build' ? 'Build' : 'Dig';
+  const sess = await getSession(interaction, uid);
+  if (!sess) return;
+  pending.set(uid, { ...sess, serviceType, step: 'stars', message: interaction.message });
 
   const embed = new EmbedBuilder()
-    .setColor(0x3B82F6)
-    .setTitle(`Rate your ${label} service`)
+    .setColor(BLUE)
+    .setTitle(`Rate your ${serviceType === 'build' ? 'Build' : 'Dig'} service`)
     .setDescription(
-      '⭐ 1 — Very bad\n' +
-      '⭐⭐ 2 — Bad\n' +
-      '⭐⭐⭐ 3 — Okay\n' +
-      '⭐⭐⭐⭐ 4 — Good\n' +
-      '⭐⭐⭐⭐⭐ 5 — Excellent\n\n' +
-      '-# Select your rating below:'
-    );
+      '`1` ★☆☆☆☆  Very bad\n' +
+      '`2` ★★☆☆☆  Bad\n' +
+      '`3` ★★★☆☆  Okay\n' +
+      '`4` ★★★★☆  Good\n' +
+      '`5` ★★★★★  Excellent\n\n' +
+      '-# Step 2 of 2 — tap a rating below'
+    )
+    .setFooter({ text: 'Voids Services' });
 
+  const styles = { 1: ButtonStyle.Danger, 2: ButtonStyle.Danger, 3: ButtonStyle.Secondary, 4: ButtonStyle.Success, 5: ButtonStyle.Success };
   const row = new ActionRowBuilder();
   for (let i = 1; i <= 5; i++) {
     row.addComponents(
       new ButtonBuilder()
         .setCustomId(`srev_stars:${uid}:${i}`)
-        .setLabel('⭐'.repeat(i))
-        .setStyle(ButtonStyle.Secondary)
+        .setLabel(String(i))
+        .setEmoji('⭐')
+        .setStyle(styles[i])
     );
   }
 
@@ -111,13 +148,17 @@ async function sendStarPicker(interaction, uid, serviceType) {
 }
 
 // ─── Step 4: Comment modal ────────────────────────────────────────────────────
-async function showCommentModal(interaction, uid, stars) {
-  const sess = pending.get(uid) || {};
-  pending.set(uid, { ...sess, stars, step: 'comment' });
+async function showCommentModal(interaction, uid, starCount) {
+  const sess = await getSession(interaction, uid);
+  if (!sess) return;
+  if (!sess.serviceType) return expired(interaction);
+
+  const n = Math.max(1, Math.min(5, Number(starCount) || 5));
+  pending.set(uid, { ...sess, stars: n, step: 'comment', message: interaction.message });
 
   const modal = new ModalBuilder()
     .setCustomId(`srev_comment:${uid}`)
-    .setTitle('Leave a comment (optional)');
+    .setTitle(`${n}/5 — Leave a comment (optional)`);
 
   modal.addComponents(
     new ActionRowBuilder().addComponents(
@@ -134,41 +175,60 @@ async function showCommentModal(interaction, uid, stars) {
   await interaction.showModal(modal);
 }
 
-// ─── Step 5: Post review ─────────────────────────────────────────────────────
+// ─── Step 5: Post review (returns true if sent, false if already sent) ───────
 async function postReview(client, uid, comment) {
   const sess = pending.get(uid);
-  if (!sess) return;
-  pending.delete(uid);
+  if (!sess || !sess.serviceType || !sess.stars) return false;
+  pending.delete(uid); // delete first so it can never be posted twice
 
-  const { serviceType, stars, ticketName } = sess;
-  const n         = Math.max(1, Math.min(5, stars || 5));
-  const starFull  = '⭐'.repeat(n);
-  const starEmpty = '☆'.repeat(5 - n);
-  const starStr   = `${starFull}${starEmpty}`;
-  const label     = serviceType === 'build' ? '🏗️ Build' : '⛏️ Dig';
+  const { serviceType, ticketName } = sess;
+  const n = Math.max(1, Math.min(5, sess.stars));
+  const label = serviceLabel(serviceType);
+  const text = comment?.trim();
+
+  const user = await client.users.fetch(uid).catch(() => null);
 
   const embed = new EmbedBuilder()
-    .setColor(0xFFD700)
-    .setTitle(`${starStr} ${label} Review`)
+    .setColor(RATING_COLOR[n])
+    .setAuthor({
+      name: user ? `${user.displayName || user.username} left a review` : 'New review',
+      iconURL: user?.displayAvatarURL?.() || undefined,
+    })
+    .setTitle(`${label} Review`)
+    .setDescription(
+      `## ${stars(n)}\n` +
+      `**${n}/5** — ${RATING_WORD[n]}\n\n` +
+      (text ? `>>> ${text}` : '*No comment left.*')
+    )
     .addFields(
-      { name: 'Service',  value: label,                                    inline: true },
-      { name: 'Rating',   value: `${starStr}  **${n}/5**`,                 inline: true },
-      { name: 'Ticket',   value: `#${ticketName}`,                          inline: true },
-      { name: 'Customer', value: `<@${uid}>`,                               inline: true },
-      { name: 'Comment',  value: comment?.trim() || '*No comment left.*' }
+      { name: 'Customer', value: `<@${uid}>`, inline: true },
+      { name: 'Service', value: label, inline: true },
+      { name: 'Ticket', value: `#${ticketName || 'unknown'}`, inline: true }
     )
     .setTimestamp()
-    .setFooter({ text: 'Service Review' });
+    .setFooter({ text: 'Voids Services • Review' });
 
   const ch = await client.channels.fetch(REVIEW_LOG_CHANNEL).catch(() => null);
-  if (ch?.isTextBased()) await ch.send({ embeds: [embed] }).catch(() => {});
+  if (ch?.isTextBased()) await ch.send({ embeds: [embed], allowedMentions: { parse: [] } }).catch(() => {});
+
+  // Turn the DM into a thank-you and remove the buttons so it can't be re-sent.
+  if (sess.message) {
+    const thanks = new EmbedBuilder()
+      .setColor(RATING_COLOR[n])
+      .setTitle('Thanks for your review!')
+      .setDescription(`## ${stars(n)}\n**${n}/5** — ${RATING_WORD[n]}` + (text ? `\n\n>>> ${text}` : ''))
+      .setFooter({ text: 'Voids Services' });
+    await sess.message.edit({ embeds: [thanks], components: [] }).catch(() => {});
+  }
+
+  return true;
 }
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 async function dismissReview(interaction) {
   pending.delete(interaction.user.id);
   await interaction.update({
-    embeds: [new EmbedBuilder().setColor(0x57f287).setDescription("No worries! Ticket closed.")],
+    embeds: [new EmbedBuilder().setColor(GREEN).setDescription("No worries! Ticket closed. 💙")],
     components: [],
   });
 }
@@ -176,7 +236,12 @@ async function dismissReview(interaction) {
 async function noReview(interaction) {
   pending.delete(interaction.user.id);
   await interaction.update({
-    embeds: [new EmbedBuilder().setColor(0xED4245).setTitle('Sorry to hear that').setDescription('Open a new ticket or contact staff.')],
+    embeds: [
+      new EmbedBuilder()
+        .setColor(RED)
+        .setTitle('Sorry to hear that')
+        .setDescription('Open a new ticket or contact staff and we will sort it out.'),
+    ],
     components: [],
   });
 }
