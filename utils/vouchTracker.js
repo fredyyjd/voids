@@ -155,6 +155,15 @@ function removeVouches(messageIds) {
   if (changed) save();
 }
 
+// Remove ALL vouches received by a user. Returns count removed.
+function removeVouchesFor(userId) {
+  const ids = Object.entries(state.vouches)
+    .filter(([, v]) => v.targetId === userId)
+    .map(([id]) => id);
+  removeVouches(ids);
+  return ids.length;
+}
+
 
 /* =========================================================
    READING
@@ -341,6 +350,7 @@ module.exports = {
   parseVouch,
   recordFromMessage,
   removeVouches,
+  removeVouchesFor,
   countFor,
   vouchesFor,
   leaderboard,
