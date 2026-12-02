@@ -49,7 +49,7 @@
   ],
   "panel": {
     "title": "",
-    "description": "# <:Emojis_32x32_119:1545307274560540742> tickets\n## <:Emojis_32x32_96:1545306265004023858>  category's\n\n<:Emojis_32x32_33:1545306642630058014> **support**\nGet support from staff\n\n<:Emojis_32x32_84:1545306101782941816> **giveaway sponsor**\nSponsor a giveaway for the server check <#1540596235428167724>\n\n<:Emojis_32x32_53:1545306322143023105> **giveaway claim**\nClaim a giveaway you won\n\nSell spawners to staff\n\nBuy spawners from staff\n\n<:Emojis_32x32_273:1545306982095921203> **partnership**\nPartner with are server — make sure to check are reqs\n\n<:Emojis_32x32_62:1545306451306872884> **missed gamble**\nMake this if voidplier missed your gamble — must provide a clip",
+    "description": "# <:Emojis_32x32_119:1545307274560540742> tickets\n## <:Emojis_32x32_96:1545306265004023858>  category's\n\n<:Emojis_32x32_33:1545306642630058014> **support**\nGet support from staff\n\n<:Emojis_32x32_84:1545306101782941816> **giveaway sponsor**\nSponsor a giveaway for the server check <#1540596235428167724>\n\n<:Emojis_32x32_53:1545306322143023105> **giveaway claim**\nClaim a giveaway you won\n\n**Sell Spawners** -> <#1526932906486927441>\n\n**Buy Spawners** -> <#1526932906486927441>\n\n<:Emojis_32x32_273:1545306982095921203> **partnership**\nPartner with are server — make sure to check are reqs\n\n<:Emojis_32x32_62:1545306451306872884> **missed gamble**\nMake this if voidplier missed your gamble — must provide a clip",
     "color": "#3B82F6",
     "footer": "We usually respond within a few hours.",
     "image": "attachment://voidscove-banner.png"
@@ -368,5 +368,23 @@
   "eventLogChannelId": "PUT_EVENT_LOG_CHANNEL_ID_HERE",
   "eventPingRoleId": "PUT_EVENT_PING_ROLE_ID_HERE",
   "servicePayText": "Pay IGN = voidscove only\n/bal voidscove\n/pay voidscove\n/bal voidscove\nthen send a screenshot of it!",
-  "serviceTos": "# Service TOS ( Terms Of Service )\n## Building Service\nWhen opened make sure to send the schematic your budget and if you would like priority ( + 15% if priority is wanted )\n\n## Digging Service\nProvide the L x W x H are pricing is L x W x H x 1000 per block dug\nif you would like priority ( + 15% if priority is wanted )\n\n### always pay voidscove not the staff if you pay the staff it’s not on us if you get scammed\n\n### Refund policy\nIf the base gets raided after 1 day you will not get a refund if the builder gets fired or can’t build anymore you will get a refund\n\n**Create a ticket above this message!**"
+  "serviceTos": "# Service TOS ( Terms Of Service )\n## Building Service\nWhen opened make sure to send the schematic your budget and if you would like priority ( + 15% if priority is wanted )\n\n## Digging Service\nProvide the L x W x H are pricing is L x W x H x 1000 per block dug\nif you would like priority ( + 15% if priority is wanted )\n\n### always pay voidscove not the staff if you pay the staff it’s not on us if you get scammed\n\n### Refund policy\nIf the base gets raided after 1 day you will not get a refund if the builder gets fired or can’t build anymore you will get a refund\n\n**Create a ticket above this message!**",
+  "hiddenCategories": [
+    {
+      "id": "spawner_sell",
+      "label": "Sell Spawners",
+      "description": "Sell spawners",
+      "pingRoleIds": [
+        "1526936584253997146"
+      ]
+    },
+    {
+      "id": "spawner_buy",
+      "label": "Buy Spawners",
+      "description": "Buy spawners",
+      "pingRoleIds": [
+        "1526936584253997146"
+      ]
+    }
+  ]
 }
