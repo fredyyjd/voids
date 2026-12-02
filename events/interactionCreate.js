@@ -1155,7 +1155,7 @@ module.exports = {
             .setTitle('ℹ️ How it works')
             .addFields(
               { name: '1️⃣  Pick', value: 'Choose **Build** or **Dig**. A private ticket opens.', inline: false },
-              { name: '2️⃣  Pay', value: 'Press **Start Pay**, run `/pay` in-game. Verified automatically.\nWrong IGN? Use `/builder ticket-ign` first.', inline: false },
+              { name: '2️⃣  Pay', value: 'Payment is **manual** — it is **not** automatic. In-game, run:\n`/bal voidscove`\n`/pay voidscove <amount>`\n`/bal voidscove`\nThen tell staff in your ticket so they can confirm it.', inline: false },
               { name: '3️⃣  Build', value: 'A builder claims your ticket and gets to work.', inline: false },
               { name: '4️⃣  Confirm', value: 'Tell us you received it and (optionally) leave a review.', inline: false },
               { name: '💬  Need help?', value: 'Ask in your ticket — staff are notified as soon as it opens.', inline: false }
@@ -2106,9 +2106,9 @@ module.exports = {
       ) {
         const uid     = interaction.customId.replace('srev_comment:', '');
         const comment = interaction.fields.getTextInputValue('srev_comment_input') || '';
-        await serviceReview.postReview(interaction.client, uid, comment);
+        const posted = await serviceReview.postReview(interaction.client, uid, comment);
         await interaction.reply({
-          embeds: [new EmbedBuilder().setColor(0x57f287).setDescription('✅ Thanks for your review!')],
+          embeds: [new EmbedBuilder().setColor(posted ? 0x57f287 : 0x2b2d31).setDescription(posted ? '✅ Thanks for your review!' : 'This review was already sent.')],
           flags: MessageFlags.Ephemeral,
         }).catch(() => {});
         return;
