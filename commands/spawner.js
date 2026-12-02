@@ -46,9 +46,9 @@ function buildSpawnerPanel() {
   return {
     embeds: [
       new EmbedBuilder()
+        .setTitle('<:92274spawner:1540301819115470909> Spawners <:92274spawner:1540301819115470909>')
         .setDescription(
-          `## <:92274spawner:1540301819115470909>__Spawner Price Listings  <:92274spawner:1540301819115470909>__\n\n` +
-          `**Buying:** ( You Sell To Us )\n` +
+                    `**Buying:** ( You Sell To Us )\n` +
           `> - <:26915skeleton:1540301853433135124> : **${priceState.buying}**\n\n` +
           `**Selling:** ( We Sell To You )\n` +
           `> - <:26915skeleton:1540301853433135124> : **${priceState.selling}**\n\n` +
