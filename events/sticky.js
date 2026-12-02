@@ -1,7 +1,7 @@
 const {
   getSticky,
   updateLastMessageId,
-  buildStickyEmbed,
+  buildStickyPayload,
   isStickyMessage,
 } = require('../utils/stickyManager');
 
@@ -49,7 +49,7 @@ async function repost(client, channelId) {
     }
     for (const id of old) await channel.messages.delete(id).catch(() => {});
 
-    const sent = await channel.send({ embeds: [buildStickyEmbed(sticky.content)] }).catch((err) => {
+    const sent = await channel.send(buildStickyPayload(sticky.content)).catch((err) => {
       console.error('[sticky] could not send:', err.message);
       return null;
     });
