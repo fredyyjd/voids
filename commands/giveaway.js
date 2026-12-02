@@ -102,7 +102,7 @@ module.exports = {
         if (message) {
           await message.edit({
             embeds: [buildGiveawayEmbed(giveaway)],
-            components: [buildJoinRow((giveaway.entrants || []).length, true)],
+            components: [buildJoinRow((giveaway.entrants || []).length, true, { messageId: id, giveaway })],
           });
         }
       } catch (err) {
