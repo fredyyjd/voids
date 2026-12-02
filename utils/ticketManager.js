@@ -206,6 +206,13 @@ function findCategory(categoryId) {
       (category) =>
         category.id === categoryId
     )
+
+    ||
+
+    (config.hiddenCategories || []).find(
+      (category) =>
+        category.id === categoryId
+    )
   );
 }
 
