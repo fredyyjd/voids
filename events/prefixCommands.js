@@ -1,5 +1,8 @@
-const { EmbedBuilder } = require('discord.js');
+const { EmbedBuilder, AttachmentBuilder } = require('discord.js');
 const { exec } = require('child_process');
+const os = require('os');
+const fs = require('fs');
+const path = require('path');
 const { hasMaxPerms, isMod, isSupport, canModerate } = require('../utils/permissions');
 const conStore = require('../utils/conStore');
 const { parseDuration, addTempBan, scheduleUnban } = require('../utils/tempBanManager');
@@ -10,7 +13,8 @@ const {
   removeSticky,
   getSticky,
   updateLastMessageId,
-  buildStickyEmbed,
+  buildStickyPayload,
+  STICKY_MAX,
 } = require('../utils/stickyManager');
 const { setAfk } = require('../utils/afkManager');
 const staffStore = require('../utils/staffStore');
@@ -366,14 +370,14 @@ async function runAfk(ctx) {
 async function runStick(ctx) {
   const text = ctx.content.replace(/\\n/g, '\n').trim();
   if (!text) return usage('v!stick text (use \\n for a new line)');
-  if (text.length > 4000) return failure("Couldn't stick", 'That is too long. Max 4000 characters.');
+  if (text.length > STICKY_MAX) return failure("Couldn't stick", `That is too long. Max ${STICKY_MAX} characters.`);
 
   const channel = ctx.message.channel;
   const previous = getSticky(channel.id);
   if (previous?.lastMessageId) await channel.messages.delete(previous.lastMessageId).catch(() => {});
 
   setSticky(channel.id, text);
-  const sent = await channel.send({ embeds: [buildStickyEmbed(text)] }).catch(() => null);
+  const sent = await channel.send(buildStickyPayload(text)).catch(() => null);
   if (!sent) {
     removeSticky(channel.id);
     return failure("Couldn't stick", "I can't send messages in this channel.");
@@ -472,8 +476,18 @@ async function runConCenter(ctx) {
     '`v!con` / `v!con center` — this panel',
     '`v!con ping` — WS + DB ping with health rating',
     '`v!con bot` — full bot info (uptime, restarts, guilds…)',
+    '`v!con usage` — RAM / disk / CPU used out of what the VPS has',
+    '`v!con pmlogs <amount>` — last <amount> lines of the PM2 logs',
+    '`v!con pm2` — PM2 process list (status, restarts, memory, cpu)',
     '`v!con logs` — last 50 con commands run this session',
+    '`v!con servers` — every server the bot is in',
     '`v!con multiban <id1> <id2> …` — ban multiple users',
+    '`v!con unban <id1> <id2> …` — unban multiple users',
+    '`v!con say <channel id> <text>` — make the bot send a message',
+    '`v!con leave <server id>` — make the bot leave a server',
+    '`v!con pull` — git pull the latest code (no restart)',
+    '`v!con update` — git pull then restart the bot',
+    '`v!con flush` — clear the PM2 logs',
     '`v!con restart` — restart the bot via PM2',
     '`v!con stop` — stop the bot via PM2',
     '',
@@ -613,6 +627,236 @@ async function runConLogs(ctx) {
   return { embed: conEmbed('📋 Con Logs — Last 50', lines) };
 }
 
+// ─── v!con helpers ───────────────────────────────────────────────────────────
+
+const BOT_DIR = path.resolve(__dirname, '..');
+const PM2_NAME = 'gaming-bot';
+const stripAnsi = (t) => String(t).replace(/\x1b\[[0-9;]*[A-Za-z]/g, '');
+
+function sh(cmd, opts = {}) {
+  return new Promise((resolve) => {
+    exec(cmd, { maxBuffer: 8 * 1024 * 1024, timeout: 30000, ...opts }, (err, stdout, stderr) => {
+      resolve({ ok: !err, out: stripAnsi(stdout || ''), err: stripAnsi(stderr || ''), error: err });
+    });
+  });
+}
+
+function fmtBytes(bytes) {
+  const b = Number(bytes) || 0;
+  if (b >= 1024 ** 3) return `${(b / 1024 ** 3).toFixed(2)} GB`;
+  return `${Math.round(b / 1024 ** 2)} MB`;
+}
+
+function bar(pct) {
+  const p = Math.max(0, Math.min(100, pct));
+  const filled = Math.round(p / 10);
+  return '▰'.repeat(filled) + '▱'.repeat(10 - filled);
+}
+
+function usageColor(pct) {
+  if (pct >= 85) return RED;
+  if (pct >= 70) return YELLOW;
+  return GREEN;
+}
+
+function readMeminfo() {
+  try {
+    const raw = fs.readFileSync('/proc/meminfo', 'utf8');
+    const get = (k) => {
+      const m = new RegExp(`^${k}:\\s+(\\d+) kB`, 'm').exec(raw);
+      return m ? Number(m[1]) * 1024 : 0;
+    };
+    const total = get('MemTotal');
+    const avail = get('MemAvailable') || get('MemFree');
+    return { total, used: total - avail, swapTotal: get('SwapTotal'), swapUsed: get('SwapTotal') - get('SwapFree') };
+  } catch {
+    const total = os.totalmem();
+    return { total, used: total - os.freemem(), swapTotal: 0, swapUsed: 0 };
+  }
+}
+
+function codeTail(text, max) {
+  const clean = String(text).replace(/```/g, '`\u200b``').trim() || '(nothing)';
+  const cut = clean.length > max;
+  return { body: cut ? clean.slice(clean.length - max) : clean, cut };
+}
+
+// v!con usage
+async function runConUsage(ctx) {
+  const mem = readMeminfo();
+  const memPct = mem.total ? (mem.used / mem.total) * 100 : 0;
+
+  const cores = os.cpus().length || 1;
+  const [l1, l5, l15] = os.loadavg();
+  const cpuPct = Math.min(100, (l1 / cores) * 100);
+
+  const df = await sh('df -kP /');
+  let disk = null;
+  if (df.ok) {
+    const parts = df.out.trim().split('\n')[1]?.split(/\s+/);
+    if (parts && parts.length >= 5) {
+      disk = { total: Number(parts[1]) * 1024, used: Number(parts[2]) * 1024, free: Number(parts[3]) * 1024 };
+    }
+  }
+
+  const proc = process.memoryUsage();
+  const lines = [
+    '**🧠 RAM**',
+    `${bar(memPct)} \`${memPct.toFixed(1)}%\``,
+    `Used \`${fmtBytes(mem.used)}\` of \`${fmtBytes(mem.total)}\` • Free \`${fmtBytes(mem.total - mem.used)}\``,
+  ];
+  if (mem.swapTotal) lines.push(`Swap: \`${fmtBytes(mem.swapUsed)}\` of \`${fmtBytes(mem.swapTotal)}\``);
+
+  lines.push('');
+  let diskPct = 0;
+  if (disk) {
+    diskPct = disk.total ? (disk.used / disk.total) * 100 : 0;
+    lines.push(
+      '**💾 Disk**',
+      `${bar(diskPct)} \`${diskPct.toFixed(1)}%\``,
+      `Used \`${fmtBytes(disk.used)}\` of \`${fmtBytes(disk.total)}\` • Free \`${fmtBytes(disk.free)}\``
+    );
+  } else {
+    lines.push('**💾 Disk**', 'Could not read disk usage.');
+  }
+
+  lines.push(
+    '',
+    '**⚙️ CPU**',
+    `${bar(cpuPct)} \`${cpuPct.toFixed(1)}%\` (load vs ${cores} core${cores === 1 ? '' : 's'})`,
+    `Load avg: \`${l1.toFixed(2)}\` / \`${l5.toFixed(2)}\` / \`${l15.toFixed(2)}\` (1m / 5m / 15m)`,
+    '',
+    '**🤖 This bot**',
+    `RAM (RSS): \`${fmtBytes(proc.rss)}\` • Heap: \`${fmtBytes(proc.heapUsed)}\` of \`${fmtBytes(proc.heapTotal)}\``,
+    `VPS uptime: \`${fmtUptime(os.uptime() * 1000)}\``
+  );
+
+  const worst = Math.max(memPct, diskPct, cpuPct);
+  return { embed: conEmbed('📊 Usage — Control Panel', lines, usageColor(worst)) };
+}
+
+// v!con pmlogs <amount>
+async function runConPmLogs(ctx) {
+  const raw = ctx.args[1];
+  let amount = raw === undefined ? 30 : parseInt(raw, 10);
+  if (!Number.isInteger(amount) || amount < 1) {
+    return { embed: conEmbed('❌ PM2 Logs', ['Use it like this:\n`v!con pmlogs <amount>` e.g. `v!con pmlogs 50`'], RED) };
+  }
+  amount = Math.min(amount, 1000);
+
+  const res = await sh(`pm2 logs ${PM2_NAME} --nostream --lines ${amount}`, { timeout: 45000 });
+  const text = (res.out + (res.err ? '\n' + res.err : '')).trim();
+  if (!res.ok && !text) {
+    return { embed: conEmbed('❌ PM2 Logs', ['Could not read the PM2 logs.', `\`${String(res.error?.message || 'unknown error').slice(0, 300)}\``], RED) };
+  }
+
+  const { body, cut } = codeTail(text, 3600);
+  const lines = [`Last \`${amount}\` lines • \`${PM2_NAME}\``, '```', body, '```'];
+  if (cut) lines.push('-# Too long for Discord — full logs attached.');
+
+  const out = { embed: conEmbed('📜 PM2 Logs — Control Panel', lines) };
+  if (cut) out.files = [new AttachmentBuilder(Buffer.from(text, 'utf8'), { name: `pm2-logs-${amount}.txt` })];
+  return out;
+}
+
+// v!con pm2
+async function runConPm2(ctx) {
+  const res = await sh('pm2 jlist');
+  const start = res.out.indexOf('[');
+  let list;
+  try { list = JSON.parse(res.out.slice(start)); } catch { list = null; }
+  if (!list) return { embed: conEmbed('❌ PM2', ['Could not read the PM2 process list.'], RED) };
+  if (!list.length) return { embed: conEmbed('📋 PM2', ['No processes running.']) };
+
+  const icon = (s) => (s === 'online' ? '🟢' : s === 'stopped' ? '🔴' : '🟠');
+  const lines = list.map((p) => {
+    const up = p.pm2_env?.pm_uptime ? fmtUptime(Date.now() - p.pm2_env.pm_uptime) : '—';
+    const st = p.pm2_env?.status || '?';
+    return `${icon(st)} **${p.name}** — \`${st}\` • up \`${up}\` • restarts \`${p.pm2_env?.restart_time ?? 0}\` • \`${fmtBytes(p.monit?.memory)}\` • cpu \`${p.monit?.cpu ?? 0}%\``;
+  });
+  return { embed: conEmbed('📋 PM2 Processes — Control Panel', lines.join('\n').slice(0, 4000)) };
+}
+
+// v!con servers
+async function runConServers(ctx) {
+  const guilds = [...ctx.client.guilds.cache.values()].sort((a, b) => (b.memberCount || 0) - (a.memberCount || 0));
+  if (!guilds.length) return { embed: conEmbed('🌐 Servers', ['The bot is not in any servers.']) };
+  const lines = guilds.slice(0, 25).map((g, i) => `\`${String(i + 1).padStart(2, '0')}\` **${g.name}** — \`${g.id}\` • \`${(g.memberCount || 0).toLocaleString()}\` members`);
+  if (guilds.length > 25) lines.push(`…and ${guilds.length - 25} more`);
+  return { embed: conEmbed(`🌐 Servers — ${guilds.length}`, lines) };
+}
+
+// v!con unban <id1> <id2> ...
+async function runConUnban(ctx) {
+  if (!ctx.guild) return { embed: conEmbed('❌ Unban', ['Run this in a server, not DMs.'], RED) };
+  const ids = ctx.args.slice(1).map((s) => /^(\d{17,20})$/.exec(s)?.[1]).filter(Boolean);
+  if (!ids.length) return { embed: conEmbed('❌ Unban', ['No valid user IDs given.\nUsage: `v!con unban <id1> <id2> …`'], RED) };
+
+  const done = [];
+  const failed = [];
+  for (const id of ids) {
+    try { await ctx.guild.members.unban(id, 'Dev unban via v!con unban'); done.push(id); } catch { failed.push(id); }
+  }
+  const lines = [];
+  if (done.length) lines.push(`**✅ Unbanned (${done.length})**`, ...done.map((id) => `• <@${id}> (\`${id}\`)`));
+  if (failed.length) lines.push(`**❌ Failed / not banned (${failed.length})**`, ...failed.map((id) => `• \`${id}\``));
+  const color = failed.length && !done.length ? RED : done.length && failed.length ? YELLOW : GREEN;
+  return { embed: conEmbed('🔓 Unban — Control Panel', lines, color) };
+}
+
+// v!con say <channel id> <text>
+async function runConSay(ctx) {
+  const channelId = /^(\d{17,20})$/.exec(ctx.args[1] || '')?.[1];
+  const text = ctx.args.slice(2).join(' ').trim();
+  if (!channelId || !text) return { embed: conEmbed('❌ Say', ['Use it like this:\n`v!con say <channel id> <text>`'], RED) };
+
+  const channel = await ctx.client.channels.fetch(channelId).catch(() => null);
+  if (!channel?.isTextBased?.()) return { embed: conEmbed('❌ Say', ['I can not find or send to that channel.'], RED) };
+  const sent = await channel.send({ content: text.slice(0, 2000), allowedMentions: { parse: [] } }).catch(() => null);
+  if (!sent) return { embed: conEmbed('❌ Say', ['Could not send the message there.'], RED) };
+  return { embed: conEmbed('📣 Say — Control Panel', [`Sent in <#${channelId}>.`, sent.url], GREEN) };
+}
+
+// v!con leave <server id>
+async function runConLeave(ctx) {
+  const id = /^(\d{17,20})$/.exec(ctx.args[1] || '')?.[1];
+  if (!id) return { embed: conEmbed('❌ Leave', ['Use it like this:\n`v!con leave <server id>`'], RED) };
+  const guild = ctx.client.guilds.cache.get(id);
+  if (!guild) return { embed: conEmbed('❌ Leave', ['I am not in that server.'], RED) };
+  const name = guild.name;
+  try { await guild.leave(); } catch { return { embed: conEmbed('❌ Leave', [`Could not leave **${name}**.`], RED) }; }
+  return { embed: conEmbed('👋 Left server', [`Left **${name}** (\`${id}\`).`], YELLOW) };
+}
+
+// v!con flush
+async function runConFlush(ctx) {
+  const res = await sh(`pm2 flush ${PM2_NAME}`);
+  if (!res.ok) return { embed: conEmbed('❌ Flush', ['Could not flush the PM2 logs.'], RED) };
+  return { embed: conEmbed('🧹 Logs cleared', [`PM2 logs for \`${PM2_NAME}\` were flushed.`], GREEN) };
+}
+
+// v!con pull / v!con update
+async function gitPull() {
+  const res = await sh('git pull', { cwd: BOT_DIR, timeout: 60000 });
+  const text = (res.out + (res.err ? '\n' + res.err : '')).trim() || '(no output)';
+  return { ok: res.ok, text };
+}
+
+async function runConPull(ctx) {
+  const r = await gitPull();
+  const { body } = codeTail(r.text, 3000);
+  return { embed: conEmbed(r.ok ? '⬇️ Git Pull — Control Panel' : '❌ Git Pull failed', ['```', body, '```'], r.ok ? GREEN : RED) };
+}
+
+async function runConUpdate(ctx) {
+  const r = await gitPull();
+  const { body } = codeTail(r.text, 2800);
+  if (!r.ok) return { embed: conEmbed('❌ Update failed', ['Git pull failed, so I did not restart.', '```', body, '```'], RED) };
+  conStore.incrementRestarts();
+  setTimeout(() => exec(`pm2 restart ${PM2_NAME}`, (err) => err && console.error('[con:update]', err)), 2500);
+  return { embed: conEmbed('🔄 Updating…', ['Pulled the latest code, restarting via PM2.', '```', body, '```'], YELLOW) };
+}
+
 async function runCon(ctx) {
   const sub = ctx.args[0]?.toLowerCase();
 
@@ -627,6 +871,16 @@ async function runCon(ctx) {
     case 'restart':           return runConRestart(ctx);
     case 'stop':              return runConStop(ctx);
     case 'logs':              return runConLogs(ctx);
+    case 'usage':             return runConUsage(ctx);
+    case 'pmlogs':            return runConPmLogs(ctx);
+    case 'pm2':               return runConPm2(ctx);
+    case 'servers':           return runConServers(ctx);
+    case 'unban':             return runConUnban(ctx);
+    case 'say':               return runConSay(ctx);
+    case 'leave':             return runConLeave(ctx);
+    case 'flush':             return runConFlush(ctx);
+    case 'pull':              return runConPull(ctx);
+    case 'update':            return runConUpdate(ctx);
     case 'center':
     case undefined:
     default:                  return runConCenter(ctx);
@@ -654,11 +908,12 @@ for (const command of COMMANDS) for (const name of command.names) lookup.set(nam
 
 const seen = new Set();
 
-async function sendEmbed(message, embed) {
-  const payload = { embeds: [embed], allowedMentions: { parse: [], repliedUser: false } };
+async function sendEmbed(message, embed, files) {
+  const extra = files?.length ? { files } : {};
+  const payload = { embeds: [embed], ...extra, allowedMentions: { parse: [], repliedUser: false } };
   const sent = await message.reply(payload).catch(() => null);
   if (sent) return sent;
-  return message.channel.send({ embeds: [embed], allowedMentions: { parse: [] } }).catch(() => null);
+  return message.channel.send({ embeds: [embed], ...extra, allowedMentions: { parse: [] } }).catch(() => null);
 }
 
 async function markDone(message, loading, ok) {
@@ -668,7 +923,7 @@ async function markDone(message, loading, ok) {
 
 // Sends the con log DM to wreck user. Always includes what command was run,
 // where, and who (if in a guild). Fire-and-forget.
-async function dmConLog(client, name, args, embed, source) {
+async function dmConLog(client, name, args, embed, source, files) {
   try {
     const dev = await client.users.fetch(DEV_ID);
     const dm  = await dev.createDM();
@@ -682,7 +937,7 @@ async function dmConLog(client, name, args, embed, source) {
       .setFooter({ text: "Con's Commands - Private" });
     // send log first, then the actual result embed
     await dm.send({ embeds: [logEmbed] });
-    if (embed) await dm.send({ embeds: [embed] });
+    if (embed) await dm.send({ embeds: [embed], ...(files?.length ? { files } : {}) });
   } catch {}
 }
 
@@ -750,13 +1005,13 @@ async function handle(message) {
   if (!inDm) await markDone(message, loading, result.embed.data.color !== RED);
 
   // Always reply in-place (channel or DM thread)
-  const sent = await sendEmbed(message, result.embed);
+  const sent = await sendEmbed(message, result.embed, result.files);
 
   // For v!con: also DM wreck user with log + result (unless already in DMs)
   if (command.names[0] === 'con' && !inDm) {
     const sub  = ctx.args[0] || 'center';
     const rest = ctx.args.slice(1).join(' ');
-    await dmConLog(message.client, sub, rest, result.embed, message);
+    await dmConLog(message.client, sub, rest, result.embed, message, result.files);
   }
 
   if (result.cleanup) {
