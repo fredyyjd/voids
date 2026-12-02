@@ -4,7 +4,8 @@ const {
   removeSticky,
   getSticky,
   updateLastMessageId,
-  buildStickyEmbed,
+  buildStickyPayload,
+  STICKY_MAX,
 } = require('../utils/stickyManager');
 const { isAdmin } = require('../utils/permissions');
 
@@ -33,6 +34,10 @@ module.exports = {
     if (sub === 'set') {
       const content = interaction.options.getString('message').replace(/\\n/g, '\n');
 
+      if (content.length > STICKY_MAX) {
+        return interaction.reply({ content: `That is too long. Max ${STICKY_MAX} characters.`, flags: MessageFlags.Ephemeral });
+      }
+
       // Replace the old sticky instead of leaving it behind.
       const previous = getSticky(channel.id);
       if (previous?.lastMessageId) {
@@ -41,7 +46,7 @@ module.exports = {
 
       setSticky(channel.id, content);
 
-      const msg = await channel.send({ embeds: [buildStickyEmbed(content)] });
+      const msg = await channel.send(buildStickyPayload(content));
       updateLastMessageId(channel.id, msg.id);
 
       return interaction.reply({ content: '✅ Sticky set.', flags: MessageFlags.Ephemeral });
