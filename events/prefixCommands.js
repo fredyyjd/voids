@@ -484,6 +484,7 @@ async function runConCenter(ctx) {
     '`v!con multiban <id1> <id2> …` — ban multiple users',
     '`v!con unban <id1> <id2> …` — unban multiple users',
     '`v!con say <channel id> <text>` — make the bot send a message',
+    '`v!con dm <user id> <message>` — DM a user (1 minute cooldown)',
     '`v!con leave <server id>` — make the bot leave a server',
     '`v!con pull` — git pull the latest code (no restart)',
     '`v!con update` — git pull then restart the bot',
@@ -817,6 +818,36 @@ async function runConSay(ctx) {
   return { embed: conEmbed('📣 Say — Control Panel', [`Sent in <#${channelId}>.`, sent.url], GREEN) };
 }
 
+// v!con dm <user id> <message>  (1 minute cooldown per use)
+const DM_COOLDOWN_MS = 60 * 1000;
+let lastConDm = 0;
+
+async function runConDm(ctx) {
+  const match = /^dm\s+(?:<@!?)?(\d{17,20})>?\s+([\s\S]+)$/i.exec(ctx.content || '');
+  if (!match) return { embed: conEmbed('❌ DM', ['Use it like this:\n`v!con dm <user id> <message>`'], RED) };
+
+  const wait = lastConDm + DM_COOLDOWN_MS - Date.now();
+  if (wait > 0) {
+    return { embed: conEmbed('⏳ DM cooldown', [`Wait \`${Math.ceil(wait / 1000)}s\` before using \`v!con dm\` again.`], YELLOW) };
+  }
+
+  const [, userId, rawText] = match;
+  const text = rawText.trim();
+  if (!text) return { embed: conEmbed('❌ DM', ['Write a message to send.'], RED) };
+  if (text.length > 2000) return { embed: conEmbed('❌ DM', ['That message is too long. Max 2000 characters.'], RED) };
+
+  const user = await ctx.client.users.fetch(userId).catch(() => null);
+  if (!user) return { embed: conEmbed('❌ DM', ['I could not find that user.'], RED) };
+  if (user.bot) return { embed: conEmbed('❌ DM', ['I can not DM a bot.'], RED) };
+
+  lastConDm = Date.now(); // the cooldown starts on every attempt
+  const sent = await user.send({ content: text, allowedMentions: { parse: [] } }).catch(() => null);
+  if (!sent) return { embed: conEmbed('❌ DM failed', [`Could not DM <@${userId}> (\`${user.tag}\`). Their DMs are probably closed.`], RED) };
+
+  const preview = text.length > 300 ? `${text.slice(0, 300)}…` : text;
+  return { embed: conEmbed('✉️ DM sent — Control Panel', [`**To:** <@${userId}> (\`${user.tag}\`)`, '', preview.replace(/```/g, '`\u200b``'), '', '-# Next DM available in 1 minute'], GREEN) };
+}
+
 // v!con leave <server id>
 async function runConLeave(ctx) {
   const id = /^(\d{17,20})$/.exec(ctx.args[1] || '')?.[1];
@@ -877,6 +908,7 @@ async function runCon(ctx) {
     case 'servers':           return runConServers(ctx);
     case 'unban':             return runConUnban(ctx);
     case 'say':               return runConSay(ctx);
+    case 'dm':                return runConDm(ctx);
     case 'leave':             return runConLeave(ctx);
     case 'flush':             return runConFlush(ctx);
     case 'pull':              return runConPull(ctx);
