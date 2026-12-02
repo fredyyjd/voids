@@ -23,22 +23,52 @@ const CROSS_EMOJI   = '<:red_x_head:1573510477215174869>';
 // reporter id -> { scammerId, scammerTag, originalMsgId, guildId, channelId, dmMsg, dmMsgId, timeoutHandle }
 const sessions = new Map();
 
-// accepted scam records: scammerId -> [{ reporterId, proof, ts }]
-const scamRecords = new Map();
+// accepted scam records (saved to disk so a restart doesn't wipe them): scammerId -> [{ reporterId, proof, ts }]
+const createStore = require('./jsonStore');
+const scamStore = createStore('scam_records.json', {});
 
 function addScamRecord(scammerId, reporterId, proof) {
-  if (!scamRecords.has(scammerId)) scamRecords.set(scammerId, []);
-  scamRecords.get(scammerId).push({ reporterId, proof, ts: Date.now() });
+  const list = scamStore.get(scammerId) || [];
+  list.push({ reporterId, proof, ts: Date.now() });
+  scamStore.set(scammerId, list);
 }
 
 function scamRecordsFor(userId) {
-  return scamRecords.get(userId) || [];
+  return scamStore.get(userId) || [];
 }
 
+// Remove ALL scam records for a user (kept for anything else that uses it).
 function removeScamFor(userId) {
-  const count = (scamRecords.get(userId) || []).length;
-  scamRecords.delete(userId);
+  const count = scamRecordsFor(userId).length;
+  scamStore.delete(userId);
   return count;
+}
+
+// Remove ONE scam record (the newest). The Scammer + Not Trusted roles are only
+// taken off when that was their last record - if they still have more, they keep the roles.
+async function removeOneScam(guild, userId) {
+  const list = scamRecordsFor(userId);
+  const hadRecord = list.length > 0;
+
+  if (hadRecord) list.pop();
+  if (list.length) scamStore.set(userId, list);
+  else scamStore.delete(userId);
+
+  const remaining = list.length;
+  let rolesRemoved = false;
+
+  if (remaining === 0 && guild) {
+    const member = await guild.members.fetch(userId).catch(() => null);
+    if (member) {
+      const toRemove = [SCAMMER_ROLE, NOT_TRUSTED_ROLE].filter((r) => member.roles.cache.has(r));
+      if (toRemove.length) {
+        await member.roles.remove(toRemove, 'Last scam record removed').catch(() => {});
+        rolesRemoved = true;
+      }
+    }
+  }
+
+  return { hadRecord, remaining, rolesRemoved };
 }
 
 // temp store: `${scammerId}:${reporterId}` -> proof string (cleared on accept/deny)
@@ -408,4 +438,5 @@ module.exports = {
   handleStaffDeny,
   scamRecordsFor,
   removeScamFor,
+  removeOneScam,
 };
