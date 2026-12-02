@@ -51,6 +51,18 @@ function updateLastMessageId(channelId, messageId) {
   }
 }
 
+// Stickies are sent as plain text:
+//   Stickied Message:
+//   <the message>
+const STICKY_HEADER = 'Stickied Message:';
+const STICKY_MAX = 2000 - STICKY_HEADER.length - 1;
+
+function buildStickyPayload(content) {
+  const body = String(content || '').slice(0, STICKY_MAX);
+  return { content: `${STICKY_HEADER}\n${body}`, allowedMentions: { parse: [] } };
+}
+
+// Kept so older code still works (the old embed style).
 function buildStickyEmbed(content) {
   return new EmbedBuilder()
     .setColor(0x3b82f6)
@@ -61,12 +73,16 @@ function buildStickyEmbed(content) {
 // True for any sticky message the bot posted (also the older "📌 Sticky" footer).
 function isStickyMessage(message, botId) {
   if (!message || message.author?.id !== botId) return false;
+  if (typeof message.content === 'string' && message.content.startsWith(`${STICKY_HEADER}\n`)) return true;
   const footer = message.embeds?.[0]?.footer?.text;
   return typeof footer === 'string' && footer.startsWith('📌 Sticky');
 }
 
 module.exports = {
   STICKY_FOOTER,
+  STICKY_HEADER,
+  STICKY_MAX,
+  buildStickyPayload,
   setSticky,
   removeSticky,
   getSticky,
