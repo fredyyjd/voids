@@ -1,6 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 
+const { EmbedBuilder, MessageFlags } = require('discord.js');
 const { hasBypassRole } = require('../utils/staffBypass');
 const tempBans = require('../utils/tempBanManager');
 
@@ -10,6 +11,9 @@ const DATA_FILE = path.join(__dirname, '..', 'data', 'honeypots.json');
 // their messages itself (the ban's delete option), the bot doesn't delete anything.
 const BAN_MS = 7 * 24 * 60 * 60 * 1000;
 const DELETE_SECONDS = 7 * 24 * 60 * 60; // Discord's maximum
+
+const DAY = 24 * 60 * 60 * 1000;
+const KEEP_MS = 35 * DAY; // only the last 35 days of times are kept, the all time number is a counter
 
 function loadData() {
   try {
@@ -30,10 +34,55 @@ function saveData(data) {
   }
 }
 
+/* ---------- Info button ---------- */
+
+function buildInfo(honeypot) {
+  const now = Date.now();
+  const times = (honeypot && honeypot.times) || [];
+  const within = (ms) => times.filter((t) => now - t < ms).length;
+
+  // Bans from before this update were counted as kicks, they still count towards all time.
+  const allTime = Number((honeypot && honeypot.bans) || 0) + Number((honeypot && honeypot.kicks) || 0);
+
+  return new EmbedBuilder()
+    .setColor(0x3b82f6)
+    .setTitle('🍯 Honeypot Info')
+    .setDescription(
+      [
+        'This channel is a **trap for spam scripts and bots**. Real members have no reason to type here.',
+        '',
+        '**If you send a message here:**',
+        '> 🔨 You are banned for **7 days**',
+        '> 🧹 Discord deletes your messages from the last 7 days',
+        '> ⏳ You are unbanned automatically when the 7 days are up',
+        '',
+        '-# Staff with the management roles are never banned.',
+      ].join('\n')
+    )
+    .addFields(
+      { name: '🕒 Last 24 hours', value: `**${within(DAY)}**`, inline: true },
+      { name: '📅 Last 7 days', value: `**${within(7 * DAY)}**`, inline: true },
+      { name: '🗓️ Last 30 days', value: `**${within(30 * DAY)}**`, inline: true },
+      { name: '♾️ All time', value: `**${allTime}** people caught`, inline: false }
+    )
+    .setFooter({ text: 'No reason to type here - type if you dare' });
+}
+
 module.exports = {
   name: 'honeypot',
 
   register(client) {
+    client.on('interactionCreate', async (interaction) => {
+      try {
+        if (!interaction.isButton() || interaction.customId !== 'honeypot_info') return;
+
+        const honeypot = loadData()[interaction.channelId];
+        await interaction.reply({ embeds: [buildInfo(honeypot)], flags: MessageFlags.Ephemeral });
+      } catch (error) {
+        console.error('[HONEYPOT] Info button error:', error);
+      }
+    });
+
     client.on('messageCreate', async (message) => {
       try {
         if (!message.guild) return;
@@ -67,6 +116,8 @@ module.exports = {
         tempBans.scheduleUnban(client, message.guild.id, message.author.id, unbanAt);
 
         honeypot.bans = Number(honeypot.bans || 0) + 1;
+        const now = Date.now();
+        honeypot.times = [...(honeypot.times || []), now].filter((t) => now - t < KEEP_MS);
         saveData(data);
 
         console.log(
