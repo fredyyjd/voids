@@ -265,7 +265,6 @@ function buildJoinRow(entrantCount = 0, disabled = false, claim = null) {
   } else {
     button
       .setEmoji(GW_EMOJI)
-      .setLabel(`${entrantCount}`)
       .setStyle(ButtonStyle.Primary);
   }
 
