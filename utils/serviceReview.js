@@ -19,7 +19,13 @@ const {
   TextInputStyle,
 } = require('discord.js');
 
+const createStore = require('./jsonStore');
+
 const REVIEW_LOG_CHANNEL = '1577493609110962276';
+const REVIEW_TIMEZONE = 'Australia/Sydney';
+
+// service_reviews.json: { reviews: [{ ts, stars, type, uid }], stickyMessageId }
+const reviewStore = createStore('service_reviews.json', { reviews: [], stickyMessageId: null });
 
 const BLUE = 0x3b82f6;
 const GREEN = 0x57f287;
@@ -32,7 +38,10 @@ const RATING_COLOR = { 1: 0xed4245, 2: 0xf97316, 3: 0xfacc15, 4: 0x84cc16, 5: 0x
 const pending = new Map();
 
 const stars = (n) => '★'.repeat(n) + '☆'.repeat(5 - n);
+const emojiStars = (n) => '⭐'.repeat(Math.round(n)) + '☆'.repeat(5 - Math.round(n));
 const serviceLabel = (t) => (t === 'build' ? '🏗️ Build' : '⛏️ Dig');
+const serviceIcon = (t) => (t === 'build' ? '🧱' : '⛏️');
+const serviceName = (t) => (t === 'build' ? 'Build' : 'Dig');
 
 // ─── Step 1: DM after ticket closes ──────────────────────────────────────────
 async function sendReviewRequest(client, openerUser, ticketChannelName) {
@@ -194,22 +203,26 @@ async function postReview(client, uid, comment) {
       name: user ? `${user.displayName || user.username} left a review` : 'New review',
       iconURL: user?.displayAvatarURL?.() || undefined,
     })
-    .setTitle(`${label} Review`)
-    .setDescription(
-      `## ${stars(n)}\n` +
-      `**${n}/5** — ${RATING_WORD[n]}\n\n` +
-      (text ? `>>> ${text}` : '*No comment left.*')
-    )
+    .setTitle(`${emojiStars(n)}  (${n}/5) · ${RATING_WORD[n]}`)
+    .setDescription(text ? `>>> ${text}` : '*No comment left.*')
     .addFields(
-      { name: 'Customer', value: `<@${uid}>`, inline: true },
-      { name: 'Service', value: label, inline: true },
-      { name: 'Ticket', value: `#${ticketName || 'unknown'}`, inline: true }
+      { name: `${serviceIcon(serviceType)} Service`, value: serviceName(serviceType), inline: true },
+      { name: '🙍 Customer', value: `<@${uid}>`, inline: true },
+      { name: '🎫 Ticket', value: `#${ticketName || 'unknown'}`, inline: true }
     )
     .setTimestamp()
-    .setFooter({ text: 'Voids Services • Review' });
+    .setFooter({ text: 'Voids Services · Review' });
+
+  if (user) embed.setThumbnail(user.displayAvatarURL());
 
   const ch = await client.channels.fetch(REVIEW_LOG_CHANNEL).catch(() => null);
-  if (ch?.isTextBased()) await ch.send({ embeds: [embed], allowedMentions: { parse: [] } }).catch(() => {});
+  if (ch?.isTextBased()) {
+    await ch.send({ embeds: [embed], allowedMentions: { parse: [] } }).catch(() => {});
+
+    // Save it, then move the monthly average to the bottom of the channel.
+    recordReview({ stars: n, type: serviceType, uid });
+    await refreshSticky(ch).catch((err) => console.error('[reviews] could not refresh the average:', err.message));
+  }
 
   // Turn the DM into a thank-you and remove the buttons so it can't be re-sent.
   if (sess.message) {
@@ -222,6 +235,89 @@ async function postReview(client, uid, comment) {
   }
 
   return true;
+}
+
+// ─── Monthly average (sticks to the bottom of the review channel) ────────────
+const monthKey = (ms) =>
+  new Intl.DateTimeFormat('en-CA', { timeZone: REVIEW_TIMEZONE, year: 'numeric', month: '2-digit' }).format(new Date(ms));
+
+const monthLabel = (ms = Date.now()) =>
+  new Intl.DateTimeFormat('en-AU', { timeZone: REVIEW_TIMEZONE, month: 'long', year: 'numeric' }).format(new Date(ms));
+
+function recordReview({ stars: n, type, uid }) {
+  const reviews = reviewStore.get('reviews') || [];
+  reviews.push({ ts: Date.now(), stars: n, type, uid });
+  reviewStore.set('reviews', reviews);
+}
+
+function statsFor(list) {
+  const counts = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
+  for (const r of list) counts[r.stars] += 1;
+  const total = list.length;
+  const sum = list.reduce((a, r) => a + r.stars, 0);
+  return { counts, total, average: total ? sum / total : 0 };
+}
+
+function monthlyStats() {
+  const key = monthKey(Date.now());
+  return statsFor((reviewStore.get('reviews') || []).filter((r) => monthKey(r.ts) === key));
+}
+
+function allTimeStats() {
+  return statsFor(reviewStore.get('reviews') || []);
+}
+
+function buildSummary() {
+  const st = monthlyStats();
+
+  const embed = new EmbedBuilder()
+    .setColor(BLUE)
+    .setTitle(`⭐ Average rating: ${st.total ? st.average.toFixed(2) : '0.00'} / 5`)
+    .setDescription(
+      `${emojiStars(st.average)}\n` +
+        `Based on **${st.total}** review${st.total === 1 ? '' : 's'} in ${monthLabel()}`
+    );
+
+  const row = new ActionRowBuilder().addComponents(
+    new ButtonBuilder().setCustomId('reviewstats_more').setLabel('More info').setEmoji('📖').setStyle(ButtonStyle.Secondary)
+  );
+
+  return { embeds: [embed], components: [row], allowedMentions: { parse: [] } };
+}
+
+function buildBreakdown() {
+  const st = monthlyStats();
+  const all = allTimeStats();
+  const widest = Math.max(1, ...Object.values(st.counts));
+
+  const lines = [5, 4, 3, 2, 1].map((n) => {
+    const filled = Math.round((st.counts[n] / widest) * 14);
+    return `${n}★ ${'█'.repeat(filled)}${'░'.repeat(14 - filled)} ${st.counts[n]}`;
+  });
+
+  const embed = new EmbedBuilder()
+    .setColor(BLUE)
+    .setTitle('⭐ Rating breakdown')
+    .setDescription(
+      `${emojiStars(st.average)} **${st.total ? st.average.toFixed(2) : '0.00'} / 5** · ${st.total} review${st.total === 1 ? '' : 's'}\n` +
+        `\`\`\`\n${lines.join('\n')}\n\`\`\`\n` +
+        `-# ${monthLabel()}` +
+        (all.total > st.total ? ` · All time: ${all.average.toFixed(2)} / 5 from ${all.total} reviews` : '')
+    );
+
+  return { embeds: [embed] };
+}
+
+// Deletes the old average message and posts a fresh one at the bottom.
+async function refreshSticky(channel) {
+  const oldId = reviewStore.get('stickyMessageId');
+  if (oldId) {
+    const old = await channel.messages.fetch(oldId).catch(() => null);
+    if (old) await old.delete().catch(() => {});
+  }
+
+  const sent = await channel.send(buildSummary());
+  reviewStore.set('stickyMessageId', sent.id);
 }
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
@@ -255,4 +351,6 @@ module.exports = {
   dismissReview,
   noReview,
   pending,
+  buildBreakdown,
+  refreshSticky,
 };
