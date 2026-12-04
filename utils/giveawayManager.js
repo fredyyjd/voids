@@ -12,7 +12,12 @@ const {
   SeparatorSpacingSize,
   MessageFlags,
 } = require('discord.js');
-const { COLOR } = require('./theme');
+const { COLOR: _BOT_COLOR } = require('./theme');
+
+// Giveaways and polls always use this aqua blue, and every button is blue.
+const GW_COLOR = 0x70d8f0;
+const GW_EMOJI = { id: '1578222548167037159', name: 'AquaVoxelHeadwithRedEyeAccent' };
+const COLOR = GW_COLOR;
 const economy = require('./economy');
 const { ITEMS: SHOP_ITEMS, MAX_EXTRA_PER_GIVEAWAY } = require('./economyConfig');
 const { giveableKeys, menuChunks, itemLabel, grantItem, applyRole } = require('./shopItems');
@@ -259,7 +264,7 @@ function buildJoinRow(entrantCount = 0, disabled = false, claim = null) {
     button.setLabel('Ended').setStyle(ButtonStyle.Secondary).setDisabled(true);
   } else {
     button
-      .setEmoji({ id: '1545306101782941816', name: 'Emojis_32x32_84' })
+      .setEmoji(GW_EMOJI)
       .setLabel(`${entrantCount}`)
       .setStyle(ButtonStyle.Primary);
   }
@@ -282,7 +287,7 @@ function buildLeaveRow(messageId) {
     new ButtonBuilder()
       .setCustomId(`giveaway_leave_${messageId}`)
       .setLabel('Leave Giveaway')
-      .setStyle(ButtonStyle.Danger)
+      .setStyle(ButtonStyle.Primary)
   );
 }
 
@@ -346,7 +351,7 @@ function buildClaimRow(messageId, giveaway = {}) {
     button.setLabel('Claim Time Up').setEmoji('⏰').setStyle(ButtonStyle.Secondary).setDisabled(true);
   } else {
     const progress = winners.length > 1 && claimed.length ? ` (${claimed.length}/${winners.length})` : '';
-    button.setLabel(`🎁 Claim Prize${progress}`).setStyle(ButtonStyle.Success);
+    button.setLabel(`🎁 Claim Prize${progress}`).setStyle(ButtonStyle.Primary);
   }
 
   return new ActionRowBuilder().addComponents(button);
@@ -433,7 +438,7 @@ function buildClaimDm(messageId, giveaway, cardUrl) {
 
 // Edits the original giveaway message to show winners + inline claim check + claim button.
 // Sends a small ping. DMs a compact embed.
-async function announceWinners(client, channel, messageId) {
+async function announceWinners(client, channel, messageId, opts = {}) {
   const giveaways = loadGiveaways();
   const giveaway = giveaways[messageId];
   if (!giveaway) return null;
@@ -461,7 +466,7 @@ async function announceWinners(client, channel, messageId) {
   // Short ping
   if (winners.length) {
     await channel.send({
-      content: `🎉 ${winners.map((id) => `<@${id}>`).join(' ')} — you won **${giveaway.prize}**! Click **Claim Prize** above or check your DMs.`,
+      content: opts.content || `🎉 ${winners.map((id) => `<@${id}>`).join(' ')} — you won **${giveaway.prize}**! Click **Claim Prize** above or check your DMs.`,
       allowedMentions: { users: winners },
     }).catch(() => {});
   }
@@ -492,7 +497,7 @@ async function announceWinners(client, channel, messageId) {
         .setCustomId(`giveaway_prize_claim_${messageId}`)
         .setLabel('Claim Prize')
         .setEmoji('🎁')
-        .setStyle(ButtonStyle.Success);
+        .setStyle(ButtonStyle.Primary);
 
       const dmComponents = [new ActionRowBuilder().addComponents(claimBtn)];
       if (msgUrl) {
@@ -585,11 +590,11 @@ function buildChoicePayload(messageId, giveaway, playerId) {
     new ButtonBuilder()
       .setCustomId(`gwss_steal_${messageId}`)
       .setLabel('Steal')
-      .setStyle(ButtonStyle.Danger),
+      .setStyle(ButtonStyle.Primary),
     new ButtonBuilder()
       .setCustomId(`gwss_split_${messageId}`)
       .setLabel('Split')
-      .setStyle(ButtonStyle.Success)
+      .setStyle(ButtonStyle.Primary)
   );
 
   return { embeds: [embed], components: [row] };
@@ -831,7 +836,7 @@ function buildAlreadyJoinedPayload(messageId, giveaway, userId, { justJoined = f
   const leave = new ButtonBuilder()
     .setCustomId(`giveaway_leave_${messageId}`)
     .setLabel('Leave Giveaway')
-    .setStyle(ButtonStyle.Danger);
+    .setStyle(ButtonStyle.Primary);
 
   const head = justJoined ? 'You joined the giveaway! Good luck.' : 'You already joined this giveaway.';
   const lines = [];
@@ -1206,33 +1211,32 @@ async function resolveSplitSteal(client, messageId) {
     const channel = await client.channels.fetch(giveaway.channelId);
     const message = await channel.messages.fetch(messageId).catch(() => null);
 
-    if (message) {
-      await message.edit({
-        embeds: [buildGiveawayEmbed(giveaway)],
-        components: [buildJoinRow((giveaway.entrants || []).length, true, { messageId, giveaway })],
+    if (winners.length) {
+      // Same as a normal giveaway: the Claim Prize button goes on the giveaway
+      // message itself, a short ping is sent, and each winner gets a DM with Claim.
+      await announceWinners(client, channel, messageId, {
+        content: `${describeOutcome(giveaway)}\nClick **Claim Prize** above or check your DMs.`,
+      });
+    } else {
+      if (message) {
+        await message.edit({
+          embeds: [buildGiveawayEmbed(giveaway)],
+          components: [buildJoinRow((giveaway.entrants || []).length, true)],
+        });
+      }
+
+      await channel.send({
+        content: describeOutcome(giveaway),
+        allowedMentions: { users: ss.players },
+        reply: message ? { messageReference: message.id, failIfNotExists: false } : undefined,
       });
     }
 
-    const payload = {
-      content: describeOutcome(giveaway),
-      allowedMentions: { users: ss.players },
-      reply: message ? { messageReference: message.id, failIfNotExists: false } : undefined,
-    };
-    if (winners.length) payload.components = [buildClaimRow(messageId, giveaway)];
-
-    const resultMessage = await channel.send(payload);
-    if (winners.length) rememberClaimMessage(messageId, resultMessage);
-
+    // Players who didn't win just get told how it ended.
     for (const playerId of ss.players) {
+      if (winners.includes(playerId)) continue;
       const user = await client.users.fetch(playerId).catch(() => null);
-      if (!user) continue;
-
-      user
-        .send(
-          `${describeOutcome(giveaway)}` +
-            (winners.includes(playerId) ? `\nClaim in <#${giveaway.channelId}>.` : '')
-        )
-        .catch(() => {});
+      if (user) user.send(describeOutcome(giveaway)).catch(() => {});
     }
   } catch (err) {
     console.error('Failed to finish split or steal:', err);
