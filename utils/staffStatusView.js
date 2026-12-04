@@ -107,8 +107,8 @@ async function buildStaffEmbed(guild) {
   embed.addFields({
     name: 'Staff of the Week',
     value: clip(
-      sotw.winner
-        ? `<@${sotw.winner}> looks like the pick right now.\n${sotw.reason || ''}`.trim()
+      (sotw.winners || (sotw.winner ? [sotw.winner] : [])).length
+        ? `${(sotw.winners || [sotw.winner]).map((id) => `<@${id}>${sotw.points && sotw.points[id] ? ` · ${sotw.points[id]} pts` : ''}`).join('\n')}\nOn track right now.\n${sotw.reason || ''}`.trim()
         : `Nobody qualifies yet.\n${sotw.reason || ''}`.trim()
     ),
   });
