@@ -8,7 +8,7 @@ const {
 const { isStaffMember } = require('../utils/staffPoints');
 const { fail, NO_PERMS } = require('../utils/reply');
 
-const data = new SlashCommandBuilder().setName('poll').setDescription('Make a poll (staff)');
+const data = new SlashCommandBuilder().setName('poll').setDescription('Make a poll');
 
 module.exports = {
   data,
