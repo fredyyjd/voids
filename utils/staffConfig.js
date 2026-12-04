@@ -61,7 +61,7 @@ const DEFAULTS = {
   conduct: { warnLookbackDays: 10, strikeLookbackWeeks: 3 },
   strikes: { expiryDays: 60 },
 
-  staffOfTheWeek: { minScore: 12, cooldownWeeks: 3, equalMargin: 3, cleanWeeks: 4, minHistoryWeeks: 2, minConsistency: 0.75 },
+  staffOfTheWeek: { minPoints: 30, minScore: 12, cooldownWeeks: 3, equalMargin: 3, cleanWeeks: 4, minHistoryWeeks: 2, minConsistency: 0.75 },
 
   maxDowntimeHoursForPromotions: 12,
   historyWeeks: 26,
