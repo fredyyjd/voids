@@ -126,6 +126,7 @@ function plan({ week, weekStart, weekEnd, guildId, roster, now = Date.now() }) {
   const degraded = store.downtimeMs(week) > cfg.maxDowntimeHoursForPromotions * 60 * 60 * 1000;
   const entries = {};
   const qualifiers = [];
+  const pointWinners = []; // everyone who earned the weekly points target
 
   for (const [userId, info] of roster) {
     const stats = store.weekStats(week, userId);
@@ -156,6 +157,11 @@ function plan({ week, weekStart, weekEnd, guildId, roster, now = Date.now() }) {
       reason: '',
     };
     entries[userId] = entry;
+
+    // Staff of the Week: anyone who earned 30+ points this week gets it.
+    if (prot.total >= cfg.staffOfTheWeek.minPoints && sotwAllowed(info)) {
+      pointWinners.push({ userId, points: Math.round(prot.total * 100) / 100 });
+    }
 
     if (info.exemptReason) {
       entry.rec = 'EXEMPT';
@@ -257,9 +263,9 @@ function plan({ week, weekStart, weekEnd, guildId, roster, now = Date.now() }) {
     }
   }
 
-  const sotwState = store.getSotw();
-  const recent = sotwState.history.slice(-cfg.staffOfTheWeek.cooldownWeeks).map((h) => h.userId);
-  const winner = scoring.pickStaffOfTheWeek(qualifiers, recent);
+  pointWinners.sort((a, b) => b.points - a.points || String(a.userId).localeCompare(String(b.userId)));
+  const winners = pointWinners.map((w) => w.userId);
+  const minPoints = cfg.staffOfTheWeek.minPoints;
 
   return {
     week,
@@ -272,12 +278,12 @@ function plan({ week, weekStart, weekEnd, guildId, roster, now = Date.now() }) {
     entries,
     sotw: {
       state: 'pending',
-      winner: winner ? winner.userId : null,
-      reason: winner
-        ? `Highest qualifying score (${winner.score}) with ${winner.kinds} kinds of contribution.`
-        : qualifiers.length === 0
-          ? `Nobody met the requirements (strong week, score ${cfg.staffOfTheWeek.minScore}+, clean conduct and steady recent weeks).`
-          : '',
+      winner: winners[0] || null,
+      winners,
+      points: Object.fromEntries(pointWinners.map((w) => [w.userId, w.points])),
+      reason: winners.length
+        ? `Earned ${minPoints}+ staff points this week.`
+        : `Nobody earned ${minPoints}+ staff points this week.`,
     },
     report: { parts: 0, sent: 0, done: false },
   };
@@ -406,30 +412,35 @@ async function applySotw(guild, review) {
     assertSafe(roleId);
     const members = await guild.members.fetch({ time: 120000 });
     const removedFrom = [];
+    const wanted = new Set(sotw.winners || (sotw.winner ? [sotw.winner] : []));
 
-    // The previous recipient loses the role before the next one gets it.
-    for (const holder of members.filter((m) => m.roles.cache.has(roleId) && m.id !== sotw.winner).values()) {
+    // Last week's recipients lose the role before this week's get it.
+    for (const holder of members.filter((m) => m.roles.cache.has(roleId) && !wanted.has(m.id)).values()) {
       await removeRole(holder, roleId, 'Staff of the Week ended');
       removedFrom.push(holder.id);
     }
     sotw.removedFrom = removedFrom;
 
-    if (sotw.winner) {
-      const winner = members.get(sotw.winner) || (await guild.members.fetch(sotw.winner).catch(() => null));
+    const given = [];
+    for (const id of wanted) {
+      const winner = members.get(id) || (await guild.members.fetch(id).catch(() => null));
+      if (!winner || !sotwAllowed(classify(winner))) continue;
 
-      if (!winner || !sotwAllowed(classify(winner))) {
-        sotw.winner = null;
-        sotw.reason = 'The selected member left or became exempt before the role was given.';
-      } else {
-        await addRole(winner, roleId, 'Staff of the Week');
-      }
+      await addRole(winner, roleId, 'Staff of the Week');
+      given.push(id);
     }
+
+    sotw.winners = given;
+    sotw.winner = given[0] || null;
+    if (!given.length && wanted.size) sotw.reason = 'The selected members left or became exempt before the role was given.';
 
     const s = store.getSotw();
-    s.current = sotw.winner || null;
-    if (sotw.winner) {
-      s.history = [...s.history.filter((h) => h.week !== review.week), { week: review.week, userId: sotw.winner }].slice(-26);
-    }
+    s.current = sotw.winner;
+    s.currents = given;
+    s.history = [
+      ...s.history.filter((h) => h.week !== review.week),
+      ...given.map((userId) => ({ week: review.week, userId })),
+    ].slice(-52);
     sotw.state = 'done';
   } catch (err) {
     console.error('[staff review] Staff of the Week failed:', err);
@@ -520,9 +531,13 @@ function buildReport(review) {
   const list = (rows, fmt) => (rows.length ? rows.map(fmt).join('\n').slice(0, 1000) : '*None*');
 
   const sotw = review.sotw;
+  const sotwIds = sotw.winners || (sotw.winner ? [sotw.winner] : []);
   let sotwText;
-  if (sotw.winner) {
-    sotwText = `<@${sotw.winner}>\n${sotw.reason}`;
+  if (sotwIds.length) {
+    sotwText = sotwIds
+      .map((id) => `<@${id}>${sotw.points && sotw.points[id] ? ` · **${sotw.points[id]}** pts` : ''}`)
+      .join('\n');
+    sotwText += `\n${sotw.reason || ''}`;
     if (sotw.state === 'skipped') sotwText += `\n⚠️ Role not given: ${sotw.error}`;
     if (sotw.state === 'failed') sotwText += `\n❌ Role change failed: ${sotw.error}`;
   } else {
