@@ -2,6 +2,9 @@ const {
   SlashCommandBuilder,
   PermissionFlagsBits,
   EmbedBuilder,
+  ActionRowBuilder,
+  ButtonBuilder,
+  ButtonStyle,
   MessageFlags,
 } = require('discord.js');
 
@@ -43,6 +46,7 @@ module.exports = {
       channelId: interaction.channel.id,
       messageId: null,
       bans: 0,
+      times: [],
     };
 
     const embed = new EmbedBuilder()
@@ -53,7 +57,15 @@ module.exports = {
       )
       .setFooter({ text: 'No reason to type here - type if you dare' });
 
-    const message = await interaction.channel.send({ embeds: [embed] });
+    const row = new ActionRowBuilder().addComponents(
+      new ButtonBuilder()
+        .setCustomId('honeypot_info')
+        .setLabel('Info')
+        .setEmoji('ℹ️')
+        .setStyle(ButtonStyle.Primary)
+    );
+
+    const message = await interaction.channel.send({ embeds: [embed], components: [row] });
 
     data[interaction.channel.id].messageId = message.id;
     saveData(data);
