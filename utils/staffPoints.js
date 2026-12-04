@@ -23,6 +23,10 @@ const POINTS = {
 const TIMEZONE = cfg.timezone || 'Australia/Sydney';
 const RESET_DAY = cfg.resetDay === undefined ? 0 : cfg.resetDay; // 0 = Sunday
 const RESET_HOUR = cfg.resetHour === undefined ? 12 : cfg.resetHour; // 12 = 12pm
+// Every point someone earns is logged here.
+const LOG_CHANNEL_ID = cfg.logChannelId || '1543776457061572628';
+const SOTW_POINTS = (staffCfg.staffOfTheWeek && staffCfg.staffOfTheWeek.minPoints) || 30;
+
 const POST_COOLDOWN_MS = (cfg.postCooldownSeconds === undefined ? 10 : cfg.postCooldownSeconds) * 1000;
 
 // data/staff_points.json
@@ -114,6 +118,49 @@ function isStaffMember(member) {
   );
 }
 
+/* ---------- logs ---------- */
+
+const LOG_TEXT = {
+  close: 'closed a ticket',
+  claim: 'claimed a ticket',
+  rename: 'renamed a ticket',
+  post: 'posted a schematic',
+};
+
+const round2 = (n) => Math.round(n * 100) / 100;
+
+// Fire and forget, a failed log never stops the points being added.
+function logPoints(member, action, points, ctx, weeklyTotal) {
+  (async () => {
+    const client = member.client || member.guild?.client;
+    if (!client || !LOG_CHANNEL_ID) return;
+
+    const channel = await client.channels.fetch(LOG_CHANNEL_ID).catch(() => null);
+    if (!channel || !channel.isTextBased()) return;
+
+    const total = round2(weeklyTotal);
+    const crossed = total >= SOTW_POINTS && round2(total - points) < SOTW_POINTS;
+
+    const lines = [
+      `<@${member.id}> ${LOG_TEXT[action] || action}${ctx.channelId ? ` in <#${ctx.channelId}>` : ''}`,
+      `**+${round2(points)}** point${points === 1 ? '' : 's'} · **${total}** this week`,
+    ];
+    if (crossed) lines.push(`🌟 Hit **${SOTW_POINTS}** points, on track for Staff of the Week.`);
+
+    const embed = new EmbedBuilder()
+      .setColor(COLOR)
+      .setAuthor({
+        name: member.displayName || member.user?.username || 'Staff',
+        iconURL: member.displayAvatarURL?.() || member.user?.displayAvatarURL?.(),
+      })
+      .setTitle('Staff Point Earned')
+      .setDescription(lines.join('\n'))
+      .setTimestamp();
+
+    await channel.send({ embeds: [embed], allowedMentions: { parse: [] } });
+  })().catch((err) => console.error('[staff points] could not log points:', err.message));
+}
+
 /* ---------- adding points ---------- */
 
 const STAT_FOR_ACTION = { close: 'closes', claim: 'claims', rename: 'renames', post: 'posts' };
@@ -169,6 +216,8 @@ function record(member, action, ctx = {}) {
     const allTime = store.get('allTime') || {};
     bump(allTime, userId, stat, points);
     store.set('allTime', allTime);
+
+    logPoints(member, action, points, ctx, weekly[userId].points);
 
     return points;
   } catch (err) {
