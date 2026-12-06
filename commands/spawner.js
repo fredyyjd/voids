@@ -1,6 +1,3 @@
-// spawner.js — /spawner price  |  panel posted via /panel spawners
-// Language: JavaScript (discord.js v14)  |  Runtime: Node.js 20  |  Target: Discord bot
-
 const {
   SlashCommandBuilder,
   ActionRowBuilder,
@@ -14,26 +11,64 @@ const {
   PermissionFlagsBits,
 } = require('discord.js');
 
-const SPAWNER_PING_ROLE = '1526927178749448354';
+const createStore = require('../utils/jsonStore');
 
-// Only Administrator OR this specific role can use /spawner price
+const store = createStore('spawnerPrices.json', {});
+
+const SPAWNER_PING_ROLE = '1526927178749448354';
 const PRICE_ROLE_ID = '1546692052031377568';
 
 function canUpdatePrices(member) {
   if (member.permissions.has(PermissionFlagsBits.Administrator)) return true;
   return member.roles.cache.has(PRICE_ROLE_ID);
 }
-
-// Spawners — start with skellies, add more via /spawner price
-const priceState = {
-  spawners: {
-    skeleton: { sell: '14.7m', buy: '13.7m' },
-  },
-  panelMessageId: null,
-  panelChannelId: null,
-  priceMessageId: null,
-  priceChannelId: null,
+const DEFAULT_SPAWNERS = {
+  skeleton:   { sell: '14.7m', buy: '13.7m' },
+  pig:        { sell: 'n', buy: 'n' },
+  cow:        { sell: 'n', buy: 'n' },
+  iron_golem: { sell: 'n', buy: 'n' },
+  creeper:    { sell: 'n', buy: 'n' },
 };
+
+function loadState() {
+  const saved = store.all() || {};
+  const spawners = {};
+  for (const [key, prices] of Object.entries(DEFAULT_SPAWNERS)) {
+    const s = (saved.spawners && saved.spawners[key]) || {};
+    spawners[key] = {
+      sell: typeof s.sell === 'string' && s.sell ? s.sell : prices.sell,
+      buy:  typeof s.buy  === 'string' && s.buy  ? s.buy  : prices.buy,
+    };
+  }
+  return {
+    spawners,
+    panelMessageId: saved.panelMessageId || null,
+    panelChannelId: saved.panelChannelId || null,
+    priceMessageId: saved.priceMessageId || null,
+    priceChannelId: saved.priceChannelId || null,
+  };
+}
+
+const priceState = loadState();
+
+function saveState() {
+  try {
+    store.overwriteAll({
+      spawners: priceState.spawners,
+      panelMessageId: priceState.panelMessageId,
+      panelChannelId: priceState.panelChannelId,
+      priceMessageId: priceState.priceMessageId,
+      priceChannelId: priceState.priceChannelId,
+    });
+  } catch (err) {
+    console.error('[spawner] could not save prices:', err);
+  }
+}
+
+function isListed(value) {
+  const v = String(value || '').trim().toLowerCase();
+  return v !== '' && v !== 'n';
+}
 
 const SPAWNER_EMOJI = {
   skeleton:   '<:26915skeleton:1540301853433135124>',
@@ -60,14 +95,19 @@ function validPrice(val) {
 function buildPriceDescription() {
   const lines = [];
 
+  const buying = Object.entries(priceState.spawners).filter(([, p]) => isListed(p.buy));
+  const selling = Object.entries(priceState.spawners).filter(([, p]) => isListed(p.sell));
+
   lines.push('**Buying:** ( You Sell To Us )');
-  for (const [key, prices] of Object.entries(priceState.spawners)) {
+  if (!buying.length) lines.push('> - None right now');
+  for (const [key, prices] of buying) {
     lines.push(`> - ${SPAWNER_EMOJI[key]} ${SPAWNER_LABEL[key]} : **${prices.buy}**`);
   }
 
   lines.push('');
   lines.push('**Selling:** ( We Sell To You )');
-  for (const [key, prices] of Object.entries(priceState.spawners)) {
+  if (!selling.length) lines.push('> - None right now');
+  for (const [key, prices] of selling) {
     lines.push(`> - ${SPAWNER_EMOJI[key]} ${SPAWNER_LABEL[key]} : **${prices.sell}**`);
   }
 
@@ -88,8 +128,6 @@ function buildPriceDescription() {
 
   return lines.join('\n');
 }
-
-// Public panel — ticket buttons only, no price buttons
 function buildSpawnerPanel() {
   return {
     embeds: [
@@ -113,15 +151,11 @@ function buildSpawnerPanel() {
     allowedMentions: { parse: [] },
   };
 }
-
-// /spawner price embed — only sent ephemerally to the user who ran the command
 function buildPricePanel() {
   const embed = new EmbedBuilder()
     .setTitle('🏪 Update Spawner Prices')
     .setDescription('Click a spawner to update its buy/sell price.')
     .setColor(0x57f287);
-
-  // One button per spawner currently in state (max 5 per row)
   const keys = Object.keys(priceState.spawners);
   const row  = new ActionRowBuilder();
 
@@ -137,8 +171,6 @@ function buildPricePanel() {
 
   return { embeds: [embed], components: [row], flags: MessageFlags.Ephemeral };
 }
-
-// Parse a custom emoji string like <:name:id> into a discord.js emoji object
 function parseEmoji(str) {
   const match = str.match(/<:([^:]+):(\d+)>/);
   if (!match) return undefined;
@@ -146,6 +178,7 @@ function parseEmoji(str) {
 }
 
 async function refreshPanel(client) {
+  saveState();
   if (!priceState.panelMessageId || !priceState.panelChannelId) return;
   try {
     const ch  = await client.channels.fetch(priceState.panelChannelId).catch(() => null);
@@ -156,6 +189,10 @@ async function refreshPanel(client) {
   } catch (err) {
     console.error('[spawner] could not refresh panel:', err);
   }
+}
+
+function showPrice(value) {
+  return isListed(value) ? value : 'not listed';
 }
 
 function buildPriceModal(spawnerKey) {
@@ -169,7 +206,7 @@ function buildPriceModal(spawnerKey) {
       new ActionRowBuilder().addComponents(
         new TextInputBuilder()
           .setCustomId('modal_sell')
-          .setLabel(`Sell price (current: ${prices.sell})`)
+          .setLabel(`Sell price (current: ${showPrice(prices.sell)})`)
           .setPlaceholder('e.g. 15m — type n to skip')
           .setStyle(TextInputStyle.Short)
           .setRequired(false),
@@ -177,7 +214,7 @@ function buildPriceModal(spawnerKey) {
       new ActionRowBuilder().addComponents(
         new TextInputBuilder()
           .setCustomId('modal_buy')
-          .setLabel(`Buy price (current: ${prices.buy})`)
+          .setLabel(`Buy price (current: ${showPrice(prices.buy)})`)
           .setPlaceholder('e.g. 13m — type n to skip')
           .setStyle(TextInputStyle.Short)
           .setRequired(false),
@@ -194,6 +231,7 @@ module.exports = {
     ),
 
   priceState,
+  saveState,
   buildSpawnerPanel,
   buildPriceModal,
   refreshPanel,
