@@ -1730,11 +1730,11 @@ module.exports = {
         ================================================= */
 
         if (interaction.customId.startsWith('spawner_price_btn:')) {
-          const { isHighStaff, buildPriceModal } = require('../commands/spawner');
+          const { canUpdatePrices, buildPriceModal } = require('../commands/spawner');
 
-          if (!isHighStaff(interaction.member)) {
+          if (!canUpdatePrices(interaction.member)) {
             return interaction.reply({
-              content: 'Only high staff can update spawner prices.',
+              content: "You don't have permission to update spawner prices.",
               flags: 64,
             });
           }
@@ -2388,12 +2388,12 @@ module.exports = {
           priceState,
           buildPriceModal,
           refreshPanel,
-          isHighStaff,
+          canUpdatePrices,
           validPrice,
         } = require('../commands/spawner');
 
-        if (!isHighStaff(interaction.member)) {
-          return interaction.reply({ content: 'Only high staff can update prices.', flags: 64 });
+        if (!canUpdatePrices(interaction.member)) {
+          return interaction.reply({ content: "You don't have permission to update spawner prices.", flags: 64 });
         }
 
         const spawnerKey = interaction.customId.replace(MODAL_ID_PREFIX, '');
