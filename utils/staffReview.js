@@ -54,13 +54,15 @@ function classify(member) {
   let rankKey = null;
   let rankLabel = 'Staff (no rank role)';
   let ambiguous = false;
+  let extraRoleIds = []; // lower rank roles left over next to their real rank
 
-  if (held.length === 1) {
-    rankKey = LADDER[held[0]].key;
-    rankLabel = LADDER[held[0]].label;
-  } else if (held.length > 1) {
-    ambiguous = true;
-    rankLabel = held.map((i) => LADDER[i].label).join(' + ');
+  if (held.length >= 1) {
+    // Holding more than one rank role: their rank is the highest one,
+    // and the lower ones are leftovers that get cleaned up.
+    const top = Math.max(...held);
+    rankKey = LADDER[top].key;
+    rankLabel = LADDER[top].label;
+    extraRoleIds = held.filter((i) => i !== top).map((i) => LADDER[i].roleId);
   } else if (!hasBase) {
     rankLabel = 'Management';
   }
@@ -69,11 +71,22 @@ function classify(member) {
   if (bypass) exemptReason = 'bypass role';
   else if (manualReason) exemptReason = manualReason;
 
-  return { rankKey, rankLabel, hasBase, held, bypass, manual: manualReason, exemptReason, onLoa, ambiguous };
+  return { rankKey, rankLabel, hasBase, held, bypass, manual: manualReason, exemptReason, onLoa, ambiguous, extraRoleIds };
+}
+
+// Asking the gateway for every member can be rate limited (opcode 8). If that happens
+// and the members are already cached from earlier, use the cache instead of failing.
+async function fetchAllMembers(guild) {
+  try {
+    return await guild.members.fetch({ time: 120000 });
+  } catch (err) {
+    if (guild.members.cache.size > 1) return guild.members.cache;
+    throw err;
+  }
 }
 
 async function buildRoster(guild, week) {
-  const members = await guild.members.fetch({ time: 120000 });
+  const members = await fetchAllMembers(guild);
   const roster = new Map();
   const activeIds = new Set(store.weekUserIds(week));
 
@@ -158,6 +171,14 @@ function plan({ week, weekStart, weekEnd, guildId, roster, now = Date.now() }) {
     };
     entries[userId] = entry;
 
+    // Leftover lower rank roles (like Sr Helper + Mod) are removed when the review is applied.
+    if (!info.exemptReason && info.extraRoleIds.length) {
+      entry.cleanup = {
+        state: 'pending',
+        labels: info.extraRoleIds.map((id) => LADDER.find((r) => r.roleId === id)?.label || 'role'),
+      };
+    }
+
     // Staff of the Week: anyone who earned 30+ points this week gets it.
     if (prot.total >= cfg.staffOfTheWeek.minPoints && sotwAllowed(info)) {
       pointWinners.push({ userId, points: Math.round(prot.total * 100) / 100 });
@@ -192,9 +213,20 @@ function plan({ week, weekStart, weekEnd, guildId, roster, now = Date.now() }) {
       kinds: result.kinds,
       activeDays: active,
       loa: info.onLoa,
+      // Under the minimum this week (what "Needs improvement" means).
+      under: !result.ok && !result.strong && !prot.safe,
     });
 
     const history = store.getHistory(userId);
+
+    // How many weeks in a row they have been under the minimum, this week included.
+    let underStreak = 0;
+    for (let i = history.length - 1; i >= 0; i -= 1) {
+      if (history[i].loa) continue;
+      if (!history[i].under) break;
+      underStreak += 1;
+    }
+    entry.underStreak = underStreak;
     const idx = rankIndexByKey.get(info.rankKey);
 
     // 1) Strikes decide demotions: two valid strikes = one step down, once per review.
@@ -228,6 +260,15 @@ function plan({ week, weekStart, weekEnd, guildId, roster, now = Date.now() }) {
     else if (degraded) clean = { ok: false, why: 'activity data for this week is incomplete (bot downtime)' };
 
     const check = scoring.promotionCheck({ entries: history, rankKey: info.rankKey, nextLabel: next?.label, clean });
+
+    // Kept for the little comment under each person in the report.
+    const promoRule = cfg.promotion[info.rankKey];
+    entry.promo = {
+      autoPromo: Boolean(promoRule && next),
+      needed: promoRule ? promoRule.strongWeeks : null,
+      strongRun: check.strongRun || 0,
+      weeks: check.weeks || 0,
+    };
 
     if (check.eligible) {
       const avg = scoring.averageScore(history, info.rankKey, check.needed);
@@ -263,8 +304,15 @@ function plan({ week, weekStart, weekEnd, guildId, roster, now = Date.now() }) {
     }
   }
 
-  pointWinners.sort((a, b) => b.points - a.points || String(a.userId).localeCompare(String(b.userId)));
-  const winners = pointWinners.map((w) => w.userId);
+  // Staff of the Week: the person with the most points, as long as it is 30 or more.
+  // Tie: the higher score wins, then whoever got there first alphabetically by id.
+  pointWinners.sort(
+    (a, b) =>
+      b.points - a.points ||
+      (entries[b.userId]?.score || 0) - (entries[a.userId]?.score || 0) ||
+      String(a.userId).localeCompare(String(b.userId))
+  );
+  const winner = pointWinners[0] || null;
   const minPoints = cfg.staffOfTheWeek.minPoints;
 
   return {
@@ -278,11 +326,12 @@ function plan({ week, weekStart, weekEnd, guildId, roster, now = Date.now() }) {
     entries,
     sotw: {
       state: 'pending',
-      winner: winners[0] || null,
-      winners,
-      points: Object.fromEntries(pointWinners.map((w) => [w.userId, w.points])),
-      reason: winners.length
-        ? `Earned ${minPoints}+ staff points this week.`
+      winner: winner ? winner.userId : null,
+      winners: winner ? [winner.userId] : [],
+      points: winner ? { [winner.userId]: winner.points } : {},
+      others: pointWinners.slice(1).map((w) => ({ userId: w.userId, points: w.points })),
+      reason: winner
+        ? `Most staff points this week (needs ${minPoints}+).`
         : `Nobody earned ${minPoints}+ staff points this week.`,
     },
     report: { parts: 0, sent: 0, done: false },
@@ -325,8 +374,9 @@ async function removeRole(member, roleId, reason) {
 }
 
 function currentRank(member) {
+  // Several rank roles count as the highest one (the lower ones are cleaned up separately).
   const held = LADDER.filter((r) => member.roles.cache.has(r.roleId));
-  return held.length === 1 ? held[0].key : held.length === 0 ? null : 'multiple';
+  return held.length === 0 ? null : held[held.length - 1].key;
 }
 
 async function dm(user, text) {
@@ -397,6 +447,35 @@ async function applyDecision(guild, userId, entry, week) {
   }
 }
 
+// Removes leftover lower rank roles (someone with Sr Helper + Mod keeps only Mod).
+async function applyCleanup(guild, userId, entry, week) {
+  const cleanup = entry.cleanup;
+  if (!cleanup || cleanup.state !== 'pending') return;
+
+  const finish = (state, error = null) => {
+    cleanup.state = state;
+    cleanup.error = error;
+    store.saveNow();
+  };
+
+  const member = await guild.members.fetch({ user: userId, force: true }).catch(() => null);
+  if (!member) return finish('skipped', 'no longer in the server');
+
+  const info = classify(member);
+  if (info.exemptReason) return finish('skipped', `exempt (${info.exemptReason})`);
+
+  try {
+    for (const roleId of info.extraRoleIds) {
+      await removeRole(member, roleId, 'Staff review: leftover lower rank role');
+    }
+  } catch (err) {
+    console.error(`[staff review] could not clean up roles for ${userId}:`, err);
+    return finish('failed', err.message);
+  }
+
+  finish('done');
+}
+
 async function applySotw(guild, review) {
   const sotw = review.sotw;
   if (sotw.state !== 'pending') return;
@@ -410,35 +489,44 @@ async function applySotw(guild, review) {
 
   try {
     assertSafe(roleId);
-    const members = await guild.members.fetch({ time: 120000 });
-    const removedFrom = [];
-    const wanted = new Set(sotw.winners || (sotw.winner ? [sotw.winner] : []));
 
-    // Last week's recipients lose the role before this week's get it.
-    for (const holder of members.filter((m) => m.roles.cache.has(roleId) && !wanted.has(m.id)).values()) {
-      await removeRole(holder, roleId, 'Staff of the Week ended');
-      removedFrom.push(holder.id);
+    const winnerId = sotw.winner || null;
+    const state = store.getSotw();
+
+    // Last week's holder(s) lose the role. Looked up by id (REST), so there is no
+    // gateway "fetch every member" call here that could get rate limited.
+    const role = guild.roles.cache.get(roleId) || (await guild.roles.fetch(roleId).catch(() => null));
+    const holderIds = new Set([...(role ? role.members.keys() : []), state.current, ...(state.currents || [])].filter(Boolean));
+    const removedFrom = [];
+
+    for (const id of holderIds) {
+      if (id === winnerId) continue;
+      const holder = guild.members.cache.get(id) || (await guild.members.fetch(id).catch(() => null));
+      if (holder && holder.roles.cache.has(roleId)) {
+        await removeRole(holder, roleId, 'Staff of the Week ended');
+        removedFrom.push(id);
+      }
     }
     sotw.removedFrom = removedFrom;
 
-    const given = [];
-    for (const id of wanted) {
-      const winner = members.get(id) || (await guild.members.fetch(id).catch(() => null));
-      if (!winner || !sotwAllowed(classify(winner))) continue;
-
-      await addRole(winner, roleId, 'Staff of the Week');
-      given.push(id);
+    let given = [];
+    if (winnerId) {
+      const winner = await guild.members.fetch(winnerId).catch(() => null);
+      if (winner && sotwAllowed(classify(winner))) {
+        await addRole(winner, roleId, 'Staff of the Week');
+        given = [winnerId];
+      } else {
+        sotw.reason = 'The winner left the server or became exempt before the role was given.';
+      }
     }
 
     sotw.winners = given;
     sotw.winner = given[0] || null;
-    if (!given.length && wanted.size) sotw.reason = 'The selected members left or became exempt before the role was given.';
 
-    const s = store.getSotw();
-    s.current = sotw.winner;
-    s.currents = given;
-    s.history = [
-      ...s.history.filter((h) => h.week !== review.week),
+    state.current = sotw.winner;
+    state.currents = given;
+    state.history = [
+      ...state.history.filter((h) => h.week !== review.week),
       ...given.map((userId) => ({ week: review.week, userId })),
     ].slice(-52);
     sotw.state = 'done';
@@ -469,45 +557,127 @@ function ts(ms) {
   return `<t:${Math.floor(ms / 1000)}:D>`;
 }
 
-function recIcon(rec) {
-  if (rec.startsWith('PROMOTE')) return '⬆️';
-  if (rec.startsWith('DEMOTE') || rec.startsWith('REMOVE')) return '⬇️';
-  if (rec === 'EXEMPT') return '🛡️';
-  if (rec === 'NEEDS IMPROVEMENT') return '⚠️';
-  if (rec === 'ON LOA') return '🏖️';
-  if (rec === 'MANUAL') return '✋';
-  return '➖';
+const pluralize = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+// Plain text week range for the footer, e.g. "29 Nov - 6 Dec 2026".
+function weekLabel(review) {
+  const fmt = (ms, opts) => new Intl.DateTimeFormat('en-AU', { timeZone: 'Australia/Sydney', ...opts }).format(new Date(ms));
+  return `${fmt(review.weekStart, { day: 'numeric', month: 'short' })} - ${fmt(review.weekEnd, { day: 'numeric', month: 'short', year: 'numeric' })}`;
 }
+
+// Footer of every report message. Also how the bot knows a part was already posted.
+const reportMarker = (review, i, n) => `Weekly Staff Report · ${weekLabel(review)} · Page ${i}/${n}`;
 
 function decisionNote(decision) {
   if (!decision) return '';
-  if (decision.state === 'applied') return ' ✅ applied';
+  if (decision.state === 'applied') return ' ✅';
   if (decision.state === 'failed') return ` ❌ failed: ${decision.error}`;
   if (decision.state === 'skipped') return ` ⏭️ skipped: ${decision.error}`;
   return ' ⏳ pending';
 }
 
-function memberBlock(userId, e) {
-  const s = e.stats;
-  const head = e.exempt
-    ? `🛡️ <@${userId}> · ${e.rankLabel} · **EXEMPT**`
-    : `${e.strong ? '🌟' : '📊'} <@${userId}> · ${e.rankLabel} · Score **${e.score}**${e.strong ? ' *(strong)*' : ''}`;
+const shorten = (text, max = 170) => (String(text).length > max ? `${String(text).slice(0, max - 1)}…` : String(text));
 
-  const lines = [
-    head,
-    `\`Msgs\` ${s.msgs}  \`Days\` ${s.activeDays}  \`Tickets\` ${s.handled}h/${s.closed}c  \`Giveaways\` ${s.giveaways}  \`Schems\` ${s.schematics}  \`Duties\` ${s.duties}`,
-    `\`Strikes\` ${e.conduct.valid} valid (${e.conduct.strikes} new)  \`Warns\` ${e.conduct.warns} new`,
-    `${recIcon(e.rec)} **${e.rec}**${decisionNote(e.decision)}  —  ${e.reason}`,
-  ];
-  return lines.join('\n');
+// One short stats line. The legend for the icons is in the report header.
+function statLine(e) {
+  const s = e.stats;
+  const parts = [`💬 ${s.msgs}`, `📅 ${s.activeDays}`, `🎫 ${s.handled}/${s.closed}`];
+  if (s.giveaways) parts.push(`🎁 ${s.giveaways}`);
+  if (s.schematics) parts.push(`📦 ${s.schematics}`);
+  if (s.duties) parts.push(`🛠️ ${s.duties}`);
+  return parts.join(' · ');
 }
 
-function orderedEntries(review) {
-  const rankOrder = (e) => (e.rank ? rankIndexByKey.get(e.rank) : -1);
-  return Object.entries(review.entries).sort(([, a], [, b]) => {
-    if (!!a.exempt !== !!b.exempt) return a.exempt ? 1 : -1;
-    return rankOrder(b) - rankOrder(a) || b.score - a.score;
-  });
+// Only shown when there is something to say.
+function extraLines(e) {
+  const lines = [];
+
+  const c = e.conduct;
+  if (c.valid || c.strikes || c.warns) {
+    const parts = [];
+    if (c.valid) parts.push(pluralize(c.valid, 'valid strike'));
+    if (c.strikes) parts.push(pluralize(c.strikes, 'new strike'));
+    if (c.warns) parts.push(pluralize(c.warns, 'new warn'));
+    lines.push(`🚨 ${parts.join(' · ')}`);
+  }
+
+  const cl = e.cleanup;
+  if (cl && cl.state === 'done') lines.push(`🧹 Removed leftover ${(cl.labels || []).join(', ')} role`);
+  if (cl && cl.state === 'failed') lines.push(`⚠️ Couldn't remove leftover ${(cl.labels || []).join(', ')} role: ${cl.error}`);
+
+  const d = e.decision;
+  if (d && (d.state === 'failed' || d.state === 'skipped')) lines.push(`❌ ${d.state}: ${d.error}`);
+
+  return lines;
+}
+
+// A short comment under each person.
+function commentFor(userId, e, review) {
+  const d = e.decision;
+  const promo = e.promo;
+
+  if (d && d.type === 'promote') return `Promoted after ${promo?.strongRun || 'a run of'} strong weeks in a row. Well earned.`;
+  if (d) return 'Moved down because of strikes.';
+
+  const c = e.conduct || {};
+  const conduct = c.valid || c.strikes || c.warns ? ' Has strikes or warns on record.' : '';
+
+  if (e.strong) {
+    let base;
+    if (promo && promo.autoPromo) {
+      const left = (promo.needed || 0) - promo.strongRun;
+      if (left <= 0) base = 'Strong again, a promotion is definitely coming.';
+      else if (left === 1) base = 'Another strong week, one more and a promotion is very likely.';
+      else if (promo.strongRun >= 2) base = 'Another strong week, building towards a promotion.';
+      else base = 'Strong week, a good start towards a promotion.';
+    } else {
+      base = 'Another strong week, great work.';
+    }
+
+    const winner = review.sotw && (review.sotw.winner === userId || (review.sotw.winners || []).includes(userId));
+    return `${winner ? 'Staff of the Week! ' : ''}${base}${conduct}`;
+  }
+
+  if (e.ok) return `Steady week, a stronger one would count towards a promotion.${conduct}`;
+
+  // Under the minimum. The comment says what happens next. The bot only recommends a
+  // demotion here, management makes the call (nothing is demoted automatically for this).
+  const quiet = !e.stats.msgs && !e.points;
+  const streak = e.underStreak || 1;
+  const next =
+    streak >= 2
+      ? `Under the minimum ${streak} weeks in a row, a demotion is recommended.`
+      : 'Under the minimum again next week means a demotion.';
+
+  return `${quiet ? 'No activity this week.' : 'Quiet week, needs more activity.'} ${next}${conduct}`;
+}
+
+function personBlock(userId, e, review) {
+  const d = e.decision;
+  let icon = e.strong ? '🌟' : e.ok ? '📊' : '⚠️';
+  let rank = `**${e.rankLabel}**`;
+
+  if (d) {
+    icon = d.type === 'promote' ? '⬆️' : '⬇️';
+    rank = `${e.rankLabel} → **${d.to ? labelOf(d.to) : 'removed'}**${d.state === 'applied' ? ' ✅' : d.state === 'pending' ? ' ⏳' : ''}`;
+  }
+
+  const needs = !e.ok && !e.strong && !d ? ` · ${Math.round((e.points || 0) * 10) / 10}/${cfg.protection.points} pts` : '';
+  const head = `${icon} <@${userId}> · ${rank} · **${e.score}**${needs}`;
+
+  return [head, statLine(e), ...extraLines(e), `> ${commentFor(userId, e, review)}`].join('\n');
+}
+
+const SECTIONS = [
+  ['strong', '🌟 Strong week', GREEN],
+  ['ok', '✅ On track', BLUE],
+  ['improve', '⚠️ Needs improvement', 0xfee75c],
+];
+
+// People who were scored are grouped by how their week went. Rank changes show on their line.
+function sectionOf(e) {
+  if (e.strong) return 'strong';
+  return e.ok || e.decision?.type === 'promote' ? 'ok' : 'improve';
 }
 
 function embedLength(embed) {
@@ -516,82 +686,112 @@ function embedLength(embed) {
     (d.title || '').length +
     (d.description || '').length +
     (d.fields || []).reduce((n, f) => n + f.name.length + f.value.length, 0) +
-    80
+    120
   );
 }
 
 function buildReport(review) {
   const all = Object.entries(review.entries);
-  const decisions = all.filter(([, e]) => e.decision);
-  const promoted = decisions.filter(([, e]) => e.decision.type === 'promote');
-  const demoted = decisions.filter(([, e]) => e.decision.type !== 'promote');
-  const exempt = all.filter(([, e]) => e.exempt).length;
-  const loa = all.filter(([, e]) => e.loa).length;
 
-  const list = (rows, fmt) => (rows.length ? rows.map(fmt).join('\n').slice(0, 1000) : '*None*');
+  const scored = all.filter(([, e]) => !e.exempt && !e.loa && e.rec !== 'ON LOA' && e.rec !== 'MANUAL');
+  const onLeave = all.filter(([, e]) => !e.exempt && (e.loa || e.rec === 'ON LOA'));
+  const manual = all.filter(([, e]) => !e.exempt && e.rec === 'MANUAL');
+  const exempt = all.filter(([, e]) => e.exempt);
 
+  const groups = Object.fromEntries(SECTIONS.map(([key]) => [key, []]));
+  for (const row of scored) groups[sectionOf(row[1])].push(row);
+  for (const rows of Object.values(groups)) rows.sort(([, a], [, b]) => b.score - a.score);
+
+  const promoted = scored.filter(([, e]) => e.decision?.type === 'promote');
+  const demoted = scored.filter(([, e]) => e.decision && e.decision.type !== 'promote');
   const sotw = review.sotw;
-  const sotwIds = sotw.winners || (sotw.winner ? [sotw.winner] : []);
+  const minPoints = cfg.staffOfTheWeek.minPoints;
+
+  /* ----- Staff of the Week ----- */
+  const winnerId = sotw.winner || (sotw.winners || [])[0];
   let sotwText;
-  if (sotwIds.length) {
-    sotwText = sotwIds
-      .map((id) => `<@${id}>${sotw.points && sotw.points[id] ? ` · **${sotw.points[id]}** pts` : ''}`)
-      .join('\n');
-    sotwText += `\n${sotw.reason || ''}`;
+  if (winnerId) {
+    const pts = sotw.points && sotw.points[winnerId];
+    sotwText = `🏆 <@${winnerId}>${pts ? ` · **${pts} pts**` : ''}`;
     if (sotw.state === 'skipped') sotwText += `\n⚠️ Role not given: ${sotw.error}`;
     if (sotw.state === 'failed') sotwText += `\n❌ Role change failed: ${sotw.error}`;
+
+    const others = (sotw.others || []).map((o) => `<@${o.userId}> ${o.points}`);
+    if (others.length) sotwText += `\n-# Also ${minPoints}+: ${others.join(' · ')}`;
   } else {
-    sotwText = `Nobody this week.\n${sotw.reason || ''}`.trim();
+    sotwText = `Nobody reached ${minPoints} points.`;
   }
+
+  /* ----- header ----- */
+  const summary = [
+    `**${scored.length}** reviewed`,
+    `**${promoted.length}** promoted`,
+    `**${demoted.length}** demoted`,
+    `**${groups.improve.length}** need improvement`,
+  ].join(' · ');
 
   const header = new EmbedBuilder()
     .setColor(BLUE)
     .setTitle('📋 Weekly Staff Report')
     .setDescription(
-      `**Week:** ${ts(review.weekStart)} → ${ts(review.weekEnd)}\n` +
-      `**Reviewed:** ${all.length - exempt}  •  **Exempt:** ${exempt}  •  **LOA:** ${loa}  •  **Promoted:** ${promoted.length}  •  **Demoted:** ${demoted.length}`
+      `🗓️ ${ts(review.weekStart)} → ${ts(review.weekEnd)}\n${summary}\n` +
+        '-# 💬 messages · 📅 active days · 🎫 handled/closed · 🎁 giveaways · 📦 schems · 🛠️ duties'
     )
-    .addFields(
-      {
-        name: '🏆 Promotions',
-        value: list(promoted, ([id, e]) => `> <@${id}> → **${e.rec.replace('PROMOTE to ', '')}**${decisionNote(e.decision)}`),
-        inline: false,
-      },
-      {
-        name: '📉 Demotions',
-        value: list(demoted, ([id, e]) => `> <@${id}> → **${e.rec.replace('DEMOTE to ', '')}**${decisionNote(e.decision)}`),
-        inline: false,
-      },
-      { name: '⭐ Staff of the Week', value: sotwText.slice(0, 1000), inline: false }
-    );
+    .addFields({ name: '⭐ Staff of the Week', value: sotwText.slice(0, 1000) });
 
-  const notes = [];
+  const changes = [...promoted, ...demoted].map(([id, e]) => {
+    const to = e.decision.to ? labelOf(e.decision.to) : 'removed';
+    return `${e.decision.type === 'promote' ? '⬆️' : '⬇️'} <@${id}> · ${e.rankLabel} → **${to}**${decisionNote(e.decision)}`;
+  });
+  if (changes.length) header.addFields({ name: '🔄 Rank changes', value: changes.join('\n').slice(0, 1000) });
+
   if (review.degraded) {
-    notes.push('The bot was offline for a large part of this week, so promotions and Staff of the Week were skipped.');
+    header.addFields({ name: '⚠️ Bot downtime', value: 'The bot was offline for a lot of this week, so promotions and Staff of the Week were skipped.' });
   }
-  notes.push(
-    `Giveaway expectation: ${cfg.giveaways.expectedPerWeek} per week. Missing it lowers the score but never causes a demotion by itself.`
-  );
-  header.addFields({ name: 'Notes', value: notes.join('\n') });
 
+  /* ----- scored people ----- */
   const embeds = [header];
-  let current = [];
-  let size = 0;
 
-  const flush = () => {
-    if (!current.length) return;
-    embeds.push(new EmbedBuilder().setColor(GREY).setDescription(current.join('\n\n')));
-    current = [];
-    size = 0;
-  };
+  for (const [key, title, color] of SECTIONS) {
+    const rows = groups[key];
+    if (!rows.length) continue;
 
-  for (const [userId, e] of orderedEntries(review)) {
-    const block = memberBlock(userId, e).slice(0, 900);
-    if (size + block.length > 3600) flush();
-    current.push(block);
-    size += block.length + 2;
+    let chunk = [];
+    let size = 0;
+    let page = 0;
+
+    const flush = () => {
+      if (!chunk.length) return;
+      page += 1;
+      embeds.push(
+        new EmbedBuilder()
+          .setColor(color)
+          .setTitle(`${title} (${rows.length})${page > 1 ? ' - continued' : ''}`)
+          .setDescription(chunk.join('\n\n'))
+      );
+      chunk = [];
+      size = 0;
+    };
+
+    for (const [userId, e] of rows) {
+      const block = personBlock(userId, e, review).slice(0, 700);
+      if (size + block.length > 3400) flush();
+      chunk.push(block);
+      size += block.length + 2;
+    }
+    flush();
   }
-  flush();
+
+  /* ----- not scored: names only ----- */
+  const names = (rows, note) => rows.map(([id, e]) => `<@${id}>${note ? ` (${note(e)})` : ''}`).join(' · ');
+  const notScored = [];
+  if (onLeave.length) notScored.push(`🏖️ **On leave** · ${names(onLeave)}`);
+  if (manual.length) notScored.push(`✋ **Check by hand** · ${names(manual, () => 'no rank role')}`);
+  if (exempt.length) notScored.push(`🛡️ **Exempt** · ${names(exempt)}`);
+
+  if (notScored.length) {
+    embeds.push(new EmbedBuilder().setColor(GREY).setDescription(notScored.join('\n').slice(0, 3800)));
+  }
 
   // Discord allows 6000 characters of embeds per message, so pack by size.
   const parts = [];
@@ -600,7 +800,7 @@ function buildReport(review) {
 
   for (const embed of embeds) {
     const length = embedLength(embed);
-    if (group.length && (groupSize + length > 5400 || group.length >= 4)) {
+    if (group.length && (groupSize + length > 5200 || group.length >= 6)) {
       parts.push(group);
       group = [];
       groupSize = 0;
@@ -611,7 +811,7 @@ function buildReport(review) {
   if (group.length) parts.push(group);
 
   parts.forEach((part, i) => {
-    part[part.length - 1].setFooter({ text: `staffreview:${review.week}:${i + 1}/${parts.length}` });
+    part[part.length - 1].setFooter({ text: reportMarker(review, i + 1, parts.length) });
   });
 
   return parts;
@@ -642,7 +842,7 @@ async function sendReport(client, guild, review, { force = false } = {}) {
   for (let i = 0; i < parts.length; i++) {
     if (!force && i < review.report.sent) continue;
 
-    const marker = `staffreview:${review.week}:${i + 1}/${parts.length}`;
+    const marker = reportMarker(review, i + 1, parts.length);
     if (!force && (await alreadyPosted(channel, client, marker))) {
       review.report.sent = i + 1;
       store.saveNow();
@@ -680,6 +880,7 @@ async function resume(client, review) {
   if (review.status === 'applying') {
     for (const [userId, entry] of Object.entries(review.entries)) {
       await applyDecision(guild, userId, entry, review.week);
+      await applyCleanup(guild, userId, entry, review.week);
     }
     await applySotw(guild, review);
     review.status = 'reporting';
