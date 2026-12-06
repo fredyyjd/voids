@@ -16,22 +16,19 @@ const {
 
 const SPAWNER_PING_ROLE = '1526927178749448354';
 
-const HIGH_STAFF_ROLE_IDS = [
-  '1526912674649083936',
-  '1526913504668287026',
-];
+// Only Administrator OR this specific role can use /spawner price
+const PRICE_ROLE_ID = '1546692052031377568';
 
-function isHighStaff(member) {
+function canUpdatePrices(member) {
   if (member.permissions.has(PermissionFlagsBits.Administrator)) return true;
-  return HIGH_STAFF_ROLE_IDS.some(id => member.roles.cache.has(id));
+  return member.roles.cache.has(PRICE_ROLE_ID);
 }
 
-// Spawners wreck user will add to — start with skellies only
+// Spawners — start with skellies, add more via /spawner price
 const priceState = {
   spawners: {
     skeleton: { sell: '14.7m', buy: '13.7m' },
   },
-
   panelMessageId: null,
   panelChannelId: null,
   priceMessageId: null,
@@ -92,7 +89,7 @@ function buildPriceDescription() {
   return lines.join('\n');
 }
 
-// Public panel — only the two ticket buttons, no price buttons
+// Public panel — ticket buttons only, no price buttons
 function buildSpawnerPanel() {
   return {
     embeds: [
@@ -117,6 +114,37 @@ function buildSpawnerPanel() {
   };
 }
 
+// /spawner price embed — only sent ephemerally to the user who ran the command
+function buildPricePanel() {
+  const embed = new EmbedBuilder()
+    .setTitle('🏪 Update Spawner Prices')
+    .setDescription('Click a spawner to update its buy/sell price.')
+    .setColor(0x57f287);
+
+  // One button per spawner currently in state (max 5 per row)
+  const keys = Object.keys(priceState.spawners);
+  const row  = new ActionRowBuilder();
+
+  for (const key of keys.slice(0, 5)) {
+    row.addComponents(
+      new ButtonBuilder()
+        .setCustomId(`spawner_price_btn:${key}`)
+        .setLabel(SPAWNER_LABEL[key])
+        .setEmoji(parseEmoji(SPAWNER_EMOJI[key]))
+        .setStyle(ButtonStyle.Secondary),
+    );
+  }
+
+  return { embeds: [embed], components: [row], flags: MessageFlags.Ephemeral };
+}
+
+// Parse a custom emoji string like <:name:id> into a discord.js emoji object
+function parseEmoji(str) {
+  const match = str.match(/<:([^:]+):(\d+)>/);
+  if (!match) return undefined;
+  return { name: match[1], id: match[2] };
+}
+
 async function refreshPanel(client) {
   if (!priceState.panelMessageId || !priceState.panelChannelId) return;
   try {
@@ -130,7 +158,6 @@ async function refreshPanel(client) {
   }
 }
 
-// Modal shown to high staff when they use /spawner price
 function buildPriceModal(spawnerKey) {
   const prices = priceState.spawners[spawnerKey];
   const label  = SPAWNER_LABEL[spawnerKey];
@@ -163,32 +190,14 @@ module.exports = {
     .setName('spawner')
     .setDescription('Spawner commands')
     .addSubcommand(sub =>
-      sub
-        .setName('price')
-        .setDescription('Update spawner prices')
-        .addStringOption(opt =>
-          opt.setName('spawner').setDescription('Which spawner').setRequired(true)
-            .addChoices(
-              { name: 'Skeletons',   value: 'skeleton'   },
-              { name: 'Pig',         value: 'pig'         },
-              { name: 'Cow',         value: 'cow'         },
-              { name: 'Iron Golem',  value: 'iron_golem'  },
-              { name: 'Creeper',     value: 'creeper'     },
-            )
-        )
-        .addStringOption(opt =>
-          opt.setName('sell').setDescription('Sell price (e.g. 14.7m) — type n to skip').setRequired(false)
-        )
-        .addStringOption(opt =>
-          opt.setName('buy').setDescription('Buy price (e.g. 13.7m) — type n to skip').setRequired(false)
-        )
+      sub.setName('price').setDescription('Update spawner prices')
     ),
 
   priceState,
   buildSpawnerPanel,
   buildPriceModal,
   refreshPanel,
-  isHighStaff,
+  canUpdatePrices,
   validPrice,
   MODAL_ID_PREFIX,
   SPAWNER_LABEL,
@@ -198,79 +207,14 @@ module.exports = {
     const sub = interaction.options.getSubcommand();
 
     if (sub === 'price') {
-      if (!isHighStaff(interaction.member)) {
+      if (!canUpdatePrices(interaction.member)) {
         return interaction.reply({
-          content: 'Please ping a high staff member to update the spawner price.',
+          content: 'You don\'t have permission to update spawner prices.',
           flags: MessageFlags.Ephemeral,
         });
       }
 
-      const key     = interaction.options.getString('spawner');
-      const rawSell = (interaction.options.getString('sell') || '').trim();
-      const rawBuy  = (interaction.options.getString('buy')  || '').trim();
-
-      const skipSell = rawSell === '' || rawSell.toLowerCase() === 'n';
-      const skipBuy  = rawBuy  === '' || rawBuy.toLowerCase()  === 'n';
-
-      if (skipSell && skipBuy) {
-        return interaction.reply({
-          content: 'No prices changed — pass at least one value, or type `n` to skip a field.',
-          flags: MessageFlags.Ephemeral,
-        });
-      }
-
-      // Add spawner to state if it doesn't exist yet
-      if (!priceState.spawners[key]) {
-        priceState.spawners[key] = { sell: '0m', buy: '0m' };
-      }
-
-      const errors  = [];
-      const updated = [];
-
-      if (!skipSell) {
-        if (!validPrice(rawSell)) {
-          errors.push(`❌ Sell \`${rawSell}\` invalid — use e.g. \`14.7m\`, \`500k\`, \`2b\``);
-        } else {
-          priceState.spawners[key].sell = rawSell;
-          updated.push(`sell → **${rawSell}**`);
-        }
-      }
-      if (!skipBuy) {
-        if (!validPrice(rawBuy)) {
-          errors.push(`❌ Buy \`${rawBuy}\` invalid — use e.g. \`13m\`, \`500k\`, \`2b\``);
-        } else {
-          priceState.spawners[key].buy = rawBuy;
-          updated.push(`buy → **${rawBuy}**`);
-        }
-      }
-
-      if (errors.length) {
-        return interaction.reply({ content: errors.join('\n'), flags: MessageFlags.Ephemeral });
-      }
-
-      await refreshPanel(interaction.client);
-
-      // Delete old ping, send new one
-      if (priceState.priceMessageId && priceState.priceChannelId) {
-        try {
-          const oldCh = await interaction.client.channels.fetch(priceState.priceChannelId).catch(() => null);
-          if (oldCh) await oldCh.messages.delete(priceState.priceMessageId).catch(() => {});
-        } catch {}
-      }
-
-      const pingMsg = await interaction.channel.send({
-        content: `<@&${SPAWNER_PING_ROLE}> ${SPAWNER_EMOJI[key]} **${SPAWNER_LABEL[key]}** prices updated — ${updated.join(' | ')}`,
-      }).catch(() => null);
-
-      if (pingMsg) {
-        priceState.priceMessageId = pingMsg.id;
-        priceState.priceChannelId = interaction.channelId;
-      }
-
-      return interaction.reply({
-        content: `✅ ${SPAWNER_LABEL[key]}: ${updated.join(', ')}`,
-        flags: MessageFlags.Ephemeral,
-      });
+      return interaction.reply(buildPricePanel());
     }
   },
 };
