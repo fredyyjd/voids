@@ -1,5 +1,5 @@
-// spawner.js — /spawner price (the panel is posted with /panel)
-// Language: JavaScript (discord.js v14)  |  Runtime: Node.js  |  Target: Discord bot
+// spawner.js — /spawner price  |  panel posted via /panel spawners
+// Language: JavaScript (discord.js v14)  |  Runtime: Node.js 20  |  Target: Discord bot
 
 const {
   SlashCommandBuilder,
@@ -7,79 +7,204 @@ const {
   ButtonBuilder,
   ButtonStyle,
   EmbedBuilder,
+  ModalBuilder,
+  TextInputBuilder,
+  TextInputStyle,
   MessageFlags,
   PermissionFlagsBits,
 } = require('discord.js');
 
-const { isAdmin } = require('../utils/permissions');
-
-// Role that gets pinged when price updates
+// Role pinged on price update
 const SPAWNER_PING_ROLE = '1526927178749448354';
 
-// High-staff role IDs — running /spawner price without one of these → redirect message
+// High-staff roles — required to run /spawner price
 const HIGH_STAFF_ROLE_IDS = [
-  '1526912674649083936', // vouchrole (top tier in config)
-  '1526913504668287026', // admin role
+  '1526912674649083936', // vouchrole
+  '1526913504668287026', // admin
 ];
 
-// Max permission = Administrator bypass
 function isHighStaff(member) {
   if (member.permissions.has(PermissionFlagsBits.Administrator)) return true;
   return HIGH_STAFF_ROLE_IDS.some(id => member.roles.cache.has(id));
 }
 
-// Stored price state — persists for the lifetime of the process
-// { selling: string, buying: string, priceMessageId: string|null, priceChannelId: string|null }
+// In-process state — survives until bot restarts
 const priceState = {
-  selling: '14.7m',
-  buying: '13.7m',
-  priceMessageId: null,
-  priceChannelId: null,
+  // Per-spawner sell/buy prices
+  spawners: {
+    skeleton:   { sell: '14.7m', buy: '13.7m' },
+    pig:        { sell: '8.5m',  buy: '7.5m'  },
+    cow:        { sell: '11.2m', buy: '10.2m' },
+    iron_golem: { sell: '32.0m', buy: '30.0m' },
+    creeper:    { sell: '21.6m', buy: '20.0m' },
+  },
+
+  // Panel message reference so /spawner price can edit it live
+  panelMessageId:  null,
+  panelChannelId:  null,
+
+  // Ping message reference — deleted + re-sent on each update
+  priceMessageId:  null,
+  priceChannelId:  null,
 };
 
-// Validates that value contains a k/m/b suffix (case insensitive), e.g. 14.7m, 500k, 2b
+// Custom IDs for the per-spawner price modal
+// spawner_price_modal:<spawner_key>
+const MODAL_ID_PREFIX = 'spawner_price_modal:';
+
+// Emoji map — Discord custom emoji strings per spawner
+const SPAWNER_EMOJI = {
+  skeleton:   '<:26915skeleton:1540301853433135124>',
+  pig:        '<:664766minecraftpigpixelemoji:1578994935745478736>',
+  cow:        '<:756346minecraftcow:1578994912265765026>',
+  iron_golem: '<:26915irongolen:1578994872570871869>',
+  creeper:    '<:458047creeper:1578994894771458169>',
+};
+
+const SPAWNER_LABEL = {
+  skeleton:   'Skeletons',
+  pig:        'Pig',
+  cow:        'Cow',
+  iron_golem: 'Iron Golem',
+  creeper:    'Creeper',
+};
+
+// Valid price: digits + optional decimal + k/m/b, e.g. 14.7m, 500k, 2b
 function validPrice(val) {
   return /^\d+(\.\d+)?[kmb]$/i.test(val.trim());
 }
 
+// Build the description block showing all spawner prices
+function buildPriceDescription() {
+  const lines = [];
+
+  lines.push(`**Buying:** ( You Sell To Us )`);
+  for (const [key, prices] of Object.entries(priceState.spawners)) {
+    lines.push(`> - ${SPAWNER_EMOJI[key]} ${SPAWNER_LABEL[key]} : **${prices.buy}**`);
+  }
+
+  lines.push('');
+  lines.push(`**Selling:** ( We Sell To You )`);
+  for (const [key, prices] of Object.entries(priceState.spawners)) {
+    lines.push(`> - ${SPAWNER_EMOJI[key]} ${SPAWNER_LABEL[key]} : **${prices.sell}**`);
+  }
+
+  lines.push('');
+  lines.push('```diff');
+  lines.push('- * MINIMUM 5+ SPAWNERS');
+  lines.push('- * WE DONT GO FIRST FOR ANY REASON! ');
+  lines.push('- * NEVER TALK IN DMS FOR SPAWNER TRADES! ');
+  lines.push('```');
+  lines.push('### MAKE A TICKET╺╸ 👇👇👇');
+  lines.push('');
+  lines.push(`-# <@&1526912674649083936> don't go above 3b3`);
+  lines.push(`<@&1526913846776692776> don't go above 5b5`);
+  lines.push(`<@&1492833649123393676> don't go above 10b10`);
+  lines.push(`<@&1526911450466222203> can go all at once`);
+  lines.push('');
+  lines.push('📌Note: you can go above the set amount but if you get scammed it\'s not on us and no refund will be investigated');
+
+  return lines.join('\n');
+}
+
+// Build the full panel message payload
 function buildSpawnerPanel() {
+  const embed = new EmbedBuilder()
+    .setTitle('<:92274spawner:1540301819115470909> Spawners <:92274spawner:1540301819115470909>')
+    .setDescription(buildPriceDescription())
+    .setColor(0x57f287);
+
+  // One button per spawner for price updates — row 1 (max 5)
+  const priceRow = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId('spawner_price_btn:skeleton')
+      .setEmoji({ id: '1540301853433135124', name: '26915skeleton' })
+      .setLabel('Skeletons')
+      .setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder()
+      .setCustomId('spawner_price_btn:pig')
+      .setEmoji({ id: '1578994935745478736', name: '664766minecraftpigpixelemoji' })
+      .setLabel('Pig')
+      .setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder()
+      .setCustomId('spawner_price_btn:cow')
+      .setEmoji({ id: '1578994912265765026', name: '756346minecraftcow' })
+      .setLabel('Cow')
+      .setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder()
+      .setCustomId('spawner_price_btn:iron_golem')
+      .setEmoji({ id: '1578994872570871869', name: '26915irongolen' })
+      .setLabel('Iron Golem')
+      .setStyle(ButtonStyle.Secondary),
+    new ButtonBuilder()
+      .setCustomId('spawner_price_btn:creeper')
+      .setEmoji({ id: '1578994894771458169', name: '458047creeper' })
+      .setLabel('Creeper')
+      .setStyle(ButtonStyle.Secondary),
+  );
+
+  // Ticket open buttons — row 2
+  const ticketRow = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId('spawner_open_sell')
+      .setLabel('📥 Sell Spawners')
+      .setStyle(ButtonStyle.Success),
+    new ButtonBuilder()
+      .setCustomId('spawner_open_buy')
+      .setLabel('📥 Buy Spawners')
+      .setStyle(ButtonStyle.Primary),
+  );
+
   return {
-    embeds: [
-      new EmbedBuilder()
-        .setTitle('<:92274spawner:1540301819115470909> Spawners <:92274spawner:1540301819115470909>')
-        .setDescription(
-                    `**Buying:** ( You Sell To Us )\n` +
-          `> - <:26915skeleton:1540301853433135124> : **${priceState.buying}**\n\n` +
-          `**Selling:** ( We Sell To You )\n` +
-          `> - <:26915skeleton:1540301853433135124> : **${priceState.selling}**\n\n` +
-          `\`\`\`diff\n` +
-          `- * MINIMUM 5+ SPAWNERS\n` +
-          `- * WE DONT GO FIRST FOR ANY REASON! \n` +
-          `- * NEVER TALK IN DMS FOR SPAWNER TRADES! \n` +
-          `\`\`\`\n` +
-          `### MAKE A TICKET╺╸ 👇👇👇\n\n` +
-          `-# <@&1526912674649083936> don't go above 3b3\n` +
-          `<@&1526913846776692776> don't go above 5b5\n` +
-          `<@&1492833649123393676> don't go above 10b10\n` +
-          `<@&1526911450466222203> can go all at once\n\n` +
-          `📌Note: you can go above the set amount but if you get scammed it's not on us and no refund will be investigated`
-        )
-        .setColor(0x57f287),
-    ],
-    components: [
-      new ActionRowBuilder().addComponents(
-        new ButtonBuilder()
-          .setCustomId('spawner_open_sell')
-          .setLabel('📥 Sell Spawners')
-          .setStyle(ButtonStyle.Success),
-        new ButtonBuilder()
-          .setCustomId('spawner_open_buy')
-          .setLabel('📥 Buy Spawners')
-          .setStyle(ButtonStyle.Primary)
-      ),
-    ],
+    embeds: [embed],
+    components: [priceRow, ticketRow],
     allowedMentions: { parse: [] },
   };
+}
+
+// Edit the live panel message if we have a reference to it
+async function refreshPanel(client) {
+  if (!priceState.panelMessageId || !priceState.panelChannelId) return;
+  try {
+    const ch  = await client.channels.fetch(priceState.panelChannelId).catch(() => null);
+    if (!ch) return;
+    const msg = await ch.messages.fetch(priceState.panelMessageId).catch(() => null);
+    if (!msg) return;
+    await msg.edit(buildSpawnerPanel());
+  } catch (err) {
+    console.error('[spawner] could not refresh panel:', err);
+  }
+}
+
+// Show the price-update modal for one spawner
+function buildPriceModal(spawnerKey) {
+  const prices = priceState.spawners[spawnerKey];
+  const label  = SPAWNER_LABEL[spawnerKey];
+
+  const modal = new ModalBuilder()
+    .setCustomId(`${MODAL_ID_PREFIX}${spawnerKey}`)
+    .setTitle(`Update ${label} prices`);
+
+  const sellInput = new TextInputBuilder()
+    .setCustomId('modal_sell')
+    .setLabel(`Sell price (current: ${prices.sell})`)
+    .setPlaceholder('e.g. 15m — type n to skip')
+    .setStyle(TextInputStyle.Short)
+    .setRequired(false);
+
+  const buyInput = new TextInputBuilder()
+    .setCustomId('modal_buy')
+    .setLabel(`Buy price (current: ${prices.buy})`)
+    .setPlaceholder('e.g. 13m — type n to skip')
+    .setStyle(TextInputStyle.Short)
+    .setRequired(false);
+
+  modal.addComponents(
+    new ActionRowBuilder().addComponents(sellInput),
+    new ActionRowBuilder().addComponents(buyInput),
+  );
+
+  return modal;
 }
 
 module.exports = {
@@ -89,28 +214,50 @@ module.exports = {
     .addSubcommand(sub =>
       sub
         .setName('price')
-        .setDescription('Update spawner prices')
+        .setDescription('Update all spawner prices at once')
         .addStringOption(opt =>
-          opt
-            .setName('selling')
-            .setDescription('Price we sell at (e.g. 14.7m)')
-            .setRequired(true)
+          opt.setName('skeleton_sell').setDescription('Skeleton sell price (e.g. 14.7m)').setRequired(false)
         )
         .addStringOption(opt =>
-          opt
-            .setName('buying')
-            .setDescription('Price we buy at (e.g. 13.7m)')
-            .setRequired(true)
+          opt.setName('skeleton_buy').setDescription('Skeleton buy price (e.g. 13.7m)').setRequired(false)
+        )
+        .addStringOption(opt =>
+          opt.setName('pig_sell').setDescription('Pig sell price').setRequired(false)
+        )
+        .addStringOption(opt =>
+          opt.setName('pig_buy').setDescription('Pig buy price').setRequired(false)
+        )
+        .addStringOption(opt =>
+          opt.setName('cow_sell').setDescription('Cow sell price').setRequired(false)
+        )
+        .addStringOption(opt =>
+          opt.setName('cow_buy').setDescription('Cow buy price').setRequired(false)
+        )
+        .addStringOption(opt =>
+          opt.setName('iron_golem_sell').setDescription('Iron Golem sell price').setRequired(false)
+        )
+        .addStringOption(opt =>
+          opt.setName('iron_golem_buy').setDescription('Iron Golem buy price').setRequired(false)
+        )
+        .addStringOption(opt =>
+          opt.setName('creeper_sell').setDescription('Creeper sell price').setRequired(false)
+        )
+        .addStringOption(opt =>
+          opt.setName('creeper_buy').setDescription('Creeper buy price').setRequired(false)
         )
     ),
 
   priceState,
   buildSpawnerPanel,
+  MODAL_ID_PREFIX,
+  buildPriceModal,
+  refreshPanel,
+  isHighStaff,
+  validPrice,
 
   async execute(interaction) {
     const sub = interaction.options.getSubcommand();
 
-    // ── /spawner price ────────────────────────────────────────────────────────
     if (sub === 'price') {
       if (!isHighStaff(interaction.member)) {
         return interaction.reply({
@@ -119,39 +266,69 @@ module.exports = {
         });
       }
 
-      const selling = interaction.options.getString('selling').trim();
-      const buying  = interaction.options.getString('buying').trim();
+      const fields = [
+        ['skeleton',   'skeleton_sell',   'skeleton_buy'],
+        ['pig',        'pig_sell',        'pig_buy'],
+        ['cow',        'cow_sell',        'cow_buy'],
+        ['iron_golem', 'iron_golem_sell', 'iron_golem_buy'],
+        ['creeper',    'creeper_sell',    'creeper_buy'],
+      ];
 
-      if (!validPrice(selling) || !validPrice(buying)) {
+      const errors  = [];
+      const updated = [];
+
+      for (const [key, sellOpt, buyOpt] of fields) {
+        const rawSell = interaction.options.getString(sellOpt);
+        const rawBuy  = interaction.options.getString(buyOpt);
+
+        if (rawSell && rawSell.toLowerCase() !== 'n') {
+          if (!validPrice(rawSell)) { errors.push(`❌ ${SPAWNER_LABEL[key]} sell: \`${rawSell}\` invalid`); continue; }
+          priceState.spawners[key].sell = rawSell.trim();
+          updated.push(`${SPAWNER_EMOJI[key]} sell → **${rawSell.trim()}**`);
+        }
+        if (rawBuy && rawBuy.toLowerCase() !== 'n') {
+          if (!validPrice(rawBuy)) { errors.push(`❌ ${SPAWNER_LABEL[key]} buy: \`${rawBuy}\` invalid`); continue; }
+          priceState.spawners[key].buy = rawBuy.trim();
+          updated.push(`${SPAWNER_EMOJI[key]} buy → **${rawBuy.trim()}**`);
+        }
+      }
+
+      if (errors.length) {
         return interaction.reply({
-          content: '❌ Prices must include a unit — e.g. `14.7m`, `500k`, `2b`.',
+          content: errors.join('\n') + '\nPrices must include a unit — e.g. `14.7m`, `500k`, `2b`.',
           flags: MessageFlags.Ephemeral,
         });
       }
 
-      priceState.selling = selling;
-      priceState.buying  = buying;
+      if (!updated.length) {
+        return interaction.reply({
+          content: 'No prices were changed. Pass at least one option, or type `n` to skip a field.',
+          flags: MessageFlags.Ephemeral,
+        });
+      }
 
-      // Ping price role — remove old ping, re-ping
-      const pingContent = `<@&${SPAWNER_PING_ROLE}> Spawner prices updated — Sell: **${selling}** | Buy: **${buying}**`;
+      // Edit the live panel
+      await refreshPanel(interaction.client);
 
-      let pingMsg;
+      // Delete old ping, send new one
       if (priceState.priceMessageId && priceState.priceChannelId) {
-        // delete old ping
         try {
           const oldCh = await interaction.client.channels.fetch(priceState.priceChannelId).catch(() => null);
           if (oldCh) await oldCh.messages.delete(priceState.priceMessageId).catch(() => {});
         } catch {}
       }
 
-      pingMsg = await interaction.channel.send({ content: pingContent }).catch(() => null);
+      const pingMsg = await interaction.channel.send({
+        content: `<@&${SPAWNER_PING_ROLE}> Spawner prices updated:\n${updated.join('\n')}`,
+      }).catch(() => null);
+
       if (pingMsg) {
-        priceState.priceMessageId  = pingMsg.id;
-        priceState.priceChannelId  = interaction.channelId;
+        priceState.priceMessageId = pingMsg.id;
+        priceState.priceChannelId = interaction.channelId;
       }
 
       return interaction.reply({
-        content: `✅ Prices updated — Selling: **${selling}** | Buying: **${buying}**`,
+        content: `✅ Updated:\n${updated.join('\n')}`,
         flags: MessageFlags.Ephemeral,
       });
     }
