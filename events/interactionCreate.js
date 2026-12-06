@@ -1726,6 +1726,25 @@ module.exports = {
 
 
         /* =================================================
+           SPAWNER PRICE BUTTONS — high staff only, opens modal
+        ================================================= */
+
+        if (interaction.customId.startsWith('spawner_price_btn:')) {
+          const { isHighStaff, buildPriceModal } = require('../commands/spawner');
+
+          if (!isHighStaff(interaction.member)) {
+            return interaction.reply({
+              content: 'Only high staff can update spawner prices.',
+              flags: 64,
+            });
+          }
+
+          const spawnerKey = interaction.customId.replace('spawner_price_btn:', '');
+          return interaction.showModal(buildPriceModal(spawnerKey));
+        }
+
+
+        /* =================================================
            SPAWNER PANEL BUTTONS — open sell or buy ticket
         ================================================= */
 
@@ -2355,6 +2374,71 @@ module.exports = {
 
         return;
       }
+
+      /* =====================================================
+         SPAWNER PRICE MODAL — update prices + refresh panel
+      ===================================================== */
+
+      if (
+        interaction.isModalSubmit() &&
+        interaction.customId.startsWith('spawner_price_modal:')
+      ) {
+        const {
+          MODAL_ID_PREFIX,
+          priceState,
+          buildPriceModal,
+          refreshPanel,
+          isHighStaff,
+          validPrice,
+        } = require('../commands/spawner');
+
+        if (!isHighStaff(interaction.member)) {
+          return interaction.reply({ content: 'Only high staff can update prices.', flags: 64 });
+        }
+
+        const spawnerKey = interaction.customId.replace(MODAL_ID_PREFIX, '');
+        const rawSell    = (interaction.fields.getTextInputValue('modal_sell') || '').trim();
+        const rawBuy     = (interaction.fields.getTextInputValue('modal_buy')  || '').trim();
+
+        const skipSell = rawSell === '' || rawSell.toLowerCase() === 'n';
+        const skipBuy  = rawBuy  === '' || rawBuy.toLowerCase()  === 'n';
+
+        if (skipSell && skipBuy) {
+          return interaction.reply({ content: 'No prices updated — both fields were skipped.', flags: 64 });
+        }
+
+        const errors  = [];
+        const updated = [];
+
+        if (!skipSell) {
+          if (!validPrice(rawSell)) {
+            errors.push(`❌ Sell price \`${rawSell}\` is invalid — use a suffix like \`14.7m\`, \`500k\`, \`2b\``);
+          } else {
+            priceState.spawners[spawnerKey].sell = rawSell;
+            updated.push(`sell → **${rawSell}**`);
+          }
+        }
+        if (!skipBuy) {
+          if (!validPrice(rawBuy)) {
+            errors.push(`❌ Buy price \`${rawBuy}\` is invalid — use a suffix like \`13m\`, \`500k\`, \`2b\``);
+          } else {
+            priceState.spawners[spawnerKey].buy = rawBuy;
+            updated.push(`buy → **${rawBuy}**`);
+          }
+        }
+
+        if (errors.length) {
+          return interaction.reply({ content: errors.join('\n'), flags: 64 });
+        }
+
+        await refreshPanel(interaction.client);
+
+        return interaction.reply({
+          content: `✅ Updated ${spawnerKey.replace('_', ' ')}: ${updated.join(', ')}`,
+          flags: 64,
+        });
+      }
+
 
     } catch (err) {
 
