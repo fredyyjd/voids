@@ -86,7 +86,7 @@ const SPAWNER_LABEL = {
   creeper:    'Creeper',
 };
 
-const MODAL_ID_PREFIX = 'spawner_price_modal:';
+const MODAL_ID_PREFIX = 'spawner_stage_modal:';
 
 function validPrice(val) {
   return /^\d+(\.\d+)?[kmb]$/i.test(val.trim());
@@ -151,26 +151,110 @@ function buildSpawnerPanel() {
     allowedMentions: { parse: [] },
   };
 }
-function buildPricePanel() {
+const pending = new Map();
+
+const PING_ON_CONFIRM = true;
+
+function getPending(userId) {
+  if (!pending.has(userId)) pending.set(userId, {});
+  return pending.get(userId);
+}
+
+function clearPending(userId) {
+  pending.delete(userId);
+}
+
+function describePending(userId) {
+  const changes = pending.get(userId) || {};
+  const lines = [];
+  for (const [key, c] of Object.entries(changes)) {
+    const parts = [];
+    if (c.sell !== undefined) parts.push(`sell ${isListed(c.sell) ? `**${c.sell}**` : '**not listed**'}`);
+    if (c.buy !== undefined) parts.push(`buy ${isListed(c.buy) ? `**${c.buy}**` : '**not listed**'}`);
+    if (parts.length) lines.push(`> ${SPAWNER_EMOJI[key]} ${SPAWNER_LABEL[key]} : ${parts.join('  |  ')}`);
+  }
+  return lines;
+}
+
+function buildPricePanel(userId) {
+  const pendingLines = describePending(userId);
+
+  const description = [
+    '**How to use**',
+    '> 1. Press a spawner button to change its price.',
+    '> 2. A form opens with the current price. Type a new price like `14.7m`, `500k` or `2b`.',
+    '> 3. Type `n` in **sell** if you only want to buy it and not sell it, or `n` in **buy** if you only want to sell it. `n` hides that side from the embed.',
+    '> 4. Leave a box empty to keep its current price.',
+    '> 5. Change as many spawners as you want, then press **Confirm** to update the embed once.',
+    '',
+    '**Pending changes**',
+    pendingLines.length ? pendingLines.join('\n') : '> None yet',
+  ].join('\n');
+
   const embed = new EmbedBuilder()
     .setTitle('🏪 Update Spawner Prices')
-    .setDescription('Click a spawner to update its buy/sell price.')
+    .setDescription(description)
     .setColor(0x57f287);
+
   const keys = Object.keys(priceState.spawners);
   const row  = new ActionRowBuilder();
 
   for (const key of keys.slice(0, 5)) {
     row.addComponents(
       new ButtonBuilder()
-        .setCustomId(`spawner_price_btn:${key}`)
+        .setCustomId(`spawner_stage_btn:${key}`)
         .setLabel(SPAWNER_LABEL[key])
         .setEmoji(parseEmoji(SPAWNER_EMOJI[key]))
         .setStyle(ButtonStyle.Secondary),
     );
   }
 
-  return { embeds: [embed], components: [row], flags: MessageFlags.Ephemeral };
+  const controls = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId('spawner_stage_confirm')
+      .setLabel('Confirm')
+      .setEmoji('✅')
+      .setStyle(ButtonStyle.Success)
+      .setDisabled(!pendingLines.length),
+    new ButtonBuilder()
+      .setCustomId('spawner_stage_cancel')
+      .setLabel('Cancel')
+      .setEmoji('✖️')
+      .setStyle(ButtonStyle.Danger),
+  );
+
+  return { embeds: [embed], components: [row, controls], flags: MessageFlags.Ephemeral };
 }
+
+async function confirmChanges(client, userId) {
+  const changes = pending.get(userId) || {};
+  const applied = [];
+
+  for (const [key, c] of Object.entries(changes)) {
+    if (!priceState.spawners[key]) continue;
+    if (c.sell !== undefined) priceState.spawners[key].sell = c.sell;
+    if (c.buy !== undefined) priceState.spawners[key].buy = c.buy;
+    applied.push(key);
+  }
+
+  pending.delete(userId);
+  if (!applied.length) return applied;
+
+  await refreshPanel(client);
+
+  if (PING_ON_CONFIRM && priceState.panelChannelId) {
+    const ch = await client.channels.fetch(priceState.panelChannelId).catch(() => null);
+    if (ch) {
+      await ch.send({
+        content: `<@&${SPAWNER_PING_ROLE}> spawner prices were updated`,
+        allowedMentions: { roles: [SPAWNER_PING_ROLE] },
+      }).catch(() => {});
+    }
+  }
+
+  return applied;
+}
+
 function parseEmoji(str) {
   const match = str.match(/<:([^:]+):(\d+)>/);
   if (!match) return undefined;
@@ -195,8 +279,13 @@ function showPrice(value) {
   return isListed(value) ? value : 'not listed';
 }
 
-function buildPriceModal(spawnerKey) {
-  const prices = priceState.spawners[spawnerKey];
+function buildPriceModal(spawnerKey, userId) {
+  const base = priceState.spawners[spawnerKey];
+  const staged = (userId && pending.get(userId) && pending.get(userId)[spawnerKey]) || {};
+  const prices = {
+    sell: staged.sell !== undefined ? staged.sell : base.sell,
+    buy:  staged.buy  !== undefined ? staged.buy  : base.buy,
+  };
   const label  = SPAWNER_LABEL[spawnerKey];
 
   return new ModalBuilder()
@@ -207,7 +296,7 @@ function buildPriceModal(spawnerKey) {
         new TextInputBuilder()
           .setCustomId('modal_sell')
           .setLabel(`Sell price (current: ${showPrice(prices.sell)})`)
-          .setPlaceholder('e.g. 15m — type n to skip')
+          .setPlaceholder('e.g. 15m — n = not selling, empty = keep')
           .setStyle(TextInputStyle.Short)
           .setRequired(false),
       ),
@@ -215,7 +304,7 @@ function buildPriceModal(spawnerKey) {
         new TextInputBuilder()
           .setCustomId('modal_buy')
           .setLabel(`Buy price (current: ${showPrice(prices.buy)})`)
-          .setPlaceholder('e.g. 13m — type n to skip')
+          .setPlaceholder('e.g. 13m — n = not buying, empty = keep')
           .setStyle(TextInputStyle.Short)
           .setRequired(false),
       ),
@@ -232,6 +321,11 @@ module.exports = {
 
   priceState,
   saveState,
+  getPending,
+  clearPending,
+  confirmChanges,
+  buildPricePanel,
+  isListed,
   buildSpawnerPanel,
   buildPriceModal,
   refreshPanel,
@@ -252,7 +346,8 @@ module.exports = {
         });
       }
 
-      return interaction.reply(buildPricePanel());
+      clearPending(interaction.user.id);
+      return interaction.reply(buildPricePanel(interaction.user.id));
     }
   },
 };
