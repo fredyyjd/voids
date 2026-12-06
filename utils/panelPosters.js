@@ -207,9 +207,13 @@ async function schematics(interaction) {
 }
 
 async function spawners(interaction) {
-  const { buildSpawnerPanel } = require('../commands/spawner');
+  const { buildSpawnerPanel, priceState } = require('../commands/spawner');
 
-  await interaction.channel.send(buildSpawnerPanel());
+  const sent = await interaction.channel.send(buildSpawnerPanel());
+
+  // Store reference so /spawner price can edit this message live
+  priceState.panelMessageId = sent.id;
+  priceState.panelChannelId = sent.channelId;
 
   return interaction.reply({ content: '✅ Spawner panel posted.', flags: MessageFlags.Ephemeral });
 }
