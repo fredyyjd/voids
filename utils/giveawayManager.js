@@ -19,7 +19,7 @@ const GW_COLOR = 0x70d8f0;
 const GW_EMOJI = { id: '1578222548167037159', name: 'AquaVoxelHeadwithRedEyeAccent' };
 const COLOR = GW_COLOR;
 const economy = require('./economy');
-const { ITEMS: SHOP_ITEMS, MAX_EXTRA_PER_GIVEAWAY } = require('./economyConfig');
+const { ITEMS: SHOP_ITEMS, MAX_EXTRA_PER_GIVEAWAY, maxExtraFor, hasExtraOverride } = require('./economyConfig');
 const { giveableKeys, menuChunks, itemLabel, grantItem, applyRole } = require('./shopItems');
 const mysteryBox = require('./mysteryBox');
 const { halfOfPrize } = require('./giveawayTotal');
@@ -708,7 +708,7 @@ const extraUsed = (giveaway, userId) => (giveaway.extra || []).filter((id) => id
 // Every extra entry used adds one more chance (a base chance of 1, up to +3).
 function pickWinners(entrants, count, extra = []) {
   const bonus = new Map();
-  for (const id of extra || []) bonus.set(id, Math.min((bonus.get(id) || 0) + 1, MAX_EXTRA_PER_GIVEAWAY));
+  for (const id of extra || []) bonus.set(id, Math.min((bonus.get(id) || 0) + 1, maxExtraFor(id)));
 
   const pool = [...entrants];
   const winners = [];
@@ -735,7 +735,7 @@ function pickWinners(entrants, count, extra = []) {
    YOUR STATS (shown when you join / press Join again)
 ========================================================= */
 
-const ticketsFor = (giveaway, id) => 1 + Math.min(extraUsed(giveaway, id), MAX_EXTRA_PER_GIVEAWAY);
+const ticketsFor = (giveaway, id) => 1 + Math.min(extraUsed(giveaway, id), maxExtraFor(id));
 
 // Chance that `userId` ends up as one of the winners with the entries as they are right now.
 function winChance(giveaway, userId) {
@@ -791,7 +791,7 @@ function giveawayStats(giveaway, userId) {
   const totalTickets = entrants.reduce((a, id) => a + ticketsFor(giveaway, id), 0);
 
   let next = null;
-  if (used < MAX_EXTRA_PER_GIVEAWAY && entrants.includes(userId)) {
+  if (used < maxExtraFor(userId) && entrants.includes(userId)) {
     next = winChance({ ...giveaway, extra: [...(giveaway.extra || []), userId] }, userId);
   }
 
@@ -807,6 +807,8 @@ function giveawayStats(giveaway, userId) {
   };
 }
 
+const extraLabel = (userId, used) => (hasExtraOverride(userId) ? `${used}` : `${used} / ${MAX_EXTRA_PER_GIVEAWAY}`);
+
 function statsLines(giveaway, userId, justJoined) {
   const st = giveawayStats(giveaway, userId);
   const oneIn = st.chance > 0 && st.chance < 1 ? `  *(about 1 in ${Math.max(2, Math.round(1 / st.chance))})*` : '';
@@ -815,7 +817,7 @@ function statsLines(giveaway, userId, justJoined) {
   const lines = [
     `### 📊 Your stats${justJoined ? ' right now' : ''}`,
     `> 🎯 **Chance to win:** ${fmtPct(st.chance)}${oneIn}`,
-    `> 🎟️ **Your extra entries:** ${st.used} / ${MAX_EXTRA_PER_GIVEAWAY}`,
+    `> 🎟️ **Your extra entries:** ${extraLabel(userId, st.used)}`,
     `> 👥 **Entrants:** ${st.entrants} (${st.totalTickets} entries total)   🏆 **Winners:** ${st.winners}`,
     `> #️⃣ **You joined as:** #${st.position}`,
   ];
@@ -830,7 +832,9 @@ function buildAlreadyJoinedPayload(messageId, giveaway, userId, { justJoined = f
   const used = extraUsed(giveaway, userId);
   const extras = economy.peek(userId).extra;
   const price = SHOP_ITEMS.extra_entry.price;
-  const max = MAX_EXTRA_PER_GIVEAWAY;
+  const max = maxExtraFor(userId);
+  const hidden = hasExtraOverride(userId);
+  const capText = hidden ? '' : ` (up to ${max} per giveaway)`;
 
   const leave = new ButtonBuilder()
     .setCustomId(`giveaway_leave_${messageId}`)
@@ -846,7 +850,7 @@ function buildAlreadyJoinedPayload(messageId, giveaway, userId, { justJoined = f
 
   lines.push('', ...statsLines(giveaway, userId, justJoined));
 
-  if (used > 0) lines.push('', `🎟️ Extra entries used here: **${used} / ${max}**  ·  **${1 + used}×** chance`);
+  if (used > 0) lines.push('', `🎟️ Extra entries used here: **${extraLabel(userId, used)}**  ·  **${1 + used}×** chance`);
 
   if (used >= max) {
     lines.push('', 'You have used the most extra entries allowed on one giveaway.', 'Do you want to leave?');
@@ -855,12 +859,12 @@ function buildAlreadyJoinedPayload(messageId, giveaway, userId, { justJoined = f
     lines.push(
       '',
       `You have **${extras}** extra ${extras === 1 ? 'entry' : 'entries'} in your inventory.`,
-      `Do you want to **use one** (+1 chance, up to ${max} per giveaway) or **leave**?`
+      `Do you want to **use one** (+1 chance${capText}) or **leave**?`
     );
     buttons.push(
       new ButtonBuilder()
         .setCustomId(`giveaway_extra_${messageId}`)
-        .setLabel(`Use Extra Entry (${used}/${max})`)
+        .setLabel(hidden ? `Use Extra Entry (${used})` : `Use Extra Entry (${used}/${max})`)
         .setEmoji('🎟️')
         .setStyle(ButtonStyle.Primary),
       leave
@@ -868,7 +872,7 @@ function buildAlreadyJoinedPayload(messageId, giveaway, userId, { justJoined = f
   } else {
     lines.push(
       '',
-      `Want better odds? Buy an **Extra Giveaway Entry** for **${price} VB** in the item shop. You can use up to **${max}** on one giveaway.`
+      `Want better odds? Buy an **Extra Giveaway Entry** for **${price} VB** in the item shop.${hidden ? '' : ` You can use up to **${max}** on one giveaway.`}`
     );
     buttons.push(leave);
   }
