@@ -15,7 +15,7 @@ const { done, fail, NO_PERMS } = require('./reply');
 const { createTicket, getTicketLimitMessage } = require('./ticketManager');
 const { addGiveawayPrize } = require('./giveawayTotal');
 const economy = require('./economy');
-const { MAX_EXTRA_PER_GIVEAWAY, ITEMS: SHOP_ITEMS } = require('./economyConfig');
+const { maxExtraFor, ITEMS: SHOP_ITEMS } = require('./economyConfig');
 const {
   loadGiveaways,
   saveGiveaways,
@@ -417,8 +417,8 @@ async function handleExtraEntryButton(interaction) {
   if (!(giveaway.entrants || []).includes(userId)) return stop('Join the giveaway first, then use your extra entry.');
 
   if (!Array.isArray(giveaway.extra)) giveaway.extra = [];
-  if (extraUsed(giveaway, userId) >= MAX_EXTRA_PER_GIVEAWAY) {
-    return stop(`You have already used the most extra entries allowed on one giveaway (${MAX_EXTRA_PER_GIVEAWAY}).`);
+  if (extraUsed(giveaway, userId) >= maxExtraFor(userId)) {
+    return stop('You have already used the most extra entries allowed on one giveaway.');
   }
 
   if (!economy.useExtra(userId)) {
