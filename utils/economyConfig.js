@@ -1,6 +1,17 @@
 // Everything you might want to tune for Void Bucks (VB) lives here.
 
+const EXTRA_ENTRY_LIMITS = {
+  '1480382650551111844': 7,
+};
+
+const DEFAULT_EXTRA_LIMIT = 3;
+
+const maxExtraFor = (userId) => EXTRA_ENTRY_LIMITS[userId] || DEFAULT_EXTRA_LIMIT;
+const hasExtraOverride = (userId) => Boolean(EXTRA_ENTRY_LIMITS[userId]);
+
 module.exports = {
+  maxExtraFor,
+  hasExtraOverride,
   CURRENCY: 'VB',
   FOOTER: 'VB = Void Bucks',
 
@@ -62,7 +73,7 @@ module.exports = {
   MAX_CUSTOM_ITEMS: 5,
 
   EXTRA_ENTRY_PRICE: 20,
-  MAX_EXTRA_PER_GIVEAWAY: 3, // most extra entries one person can use on a single giveaway
+  MAX_EXTRA_PER_GIVEAWAY: DEFAULT_EXTRA_LIMIT,
 
   // What a Mystery Box can open into. Higher weight = more common.
   BOX_PRIZES: [
