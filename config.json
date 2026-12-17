@@ -228,8 +228,8 @@
     }
   ],
   "reactionRoles": {
-    "title": "",
-    "description": "# 📍reaction roles📍\n## select urs now\n**💸spawner price ping💀**\n> get pinged when we update are spawner prices\n**🎉quick drop🎉**\n> Get pinged for quick drops\n**🎁giveaway ping🎁**\n> get pinged for giveaways\n**📺stream ping📺**\n> get pinged for streams\n**💰lootdrop ping💰**\n> get pinged for lootdrops\n**🤝partnership ping🤝**\n> get pinged for partnerships\n**💬chat revive ping💬**\n> get pinged to revive chat\n**🎮games ping🎮**\n> get pinged for games",
+    "title": "📍 Reaction Roles 📍",
+    "description": "**Pick your pings below!**\nPress a button to get a role, press it again to remove it.\n\n📢  <@&1526927178749448354>\n> Get pinged when we update our spawner prices\n\n🎉  <@&1526927249604083904>\n> Get pinged for giveaways\n\n🎁  <@&1526927287486779566>\n> Get pinged for quick drops\n\n📺  <@&1559105095289929758>\n> Get pinged for streams\n\n💰  <@&1561287082670948463>\n> Get pinged for lootdrops\n\n🤝  <@&1536027286724157491>\n> Get pinged for partnerships\n\n💬  <@&1529044305824448683>\n> Get pinged to revive the chat\n\n🎮  <@&1563403342972194896>\n> Get pinged for games\n\n🎥  <@&1583074593080475931>\n> Get pinged when staff are streaming\n\n📊  <@&1583096507970756770>\n> Get pinged when we do a poll",
     "color": "#3B82F6",
     "roles": [
       {
@@ -271,6 +271,16 @@
         "roleId": "1563403342972194896",
         "label": "Games Ping",
         "emoji": "🎮"
+      },
+      {
+        "roleId": "1583074593080475931",
+        "label": "Staff Streams",
+        "emoji": "🎥"
+      },
+      {
+        "roleId": "1583096507970756770",
+        "label": "Polls Ping",
+        "emoji": "📊"
       }
     ]
   },
