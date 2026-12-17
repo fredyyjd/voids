@@ -20,6 +20,8 @@ const { setAfk } = require('../utils/afkManager');
 const staffStore = require('../utils/staffStore');
 const autoMod = require('../utils/autoMod');
 const { helpPayload } = require('../utils/help');
+const { canUseGuides, guideText, GUIDES } = require('../utils/guides');
+const { COLOR } = require('../utils/theme');
 
 const PREFIX = 'v!';
 const DEV_ID = '1480382650551111844'; // wreck user — only one who can run v!con
@@ -921,7 +923,32 @@ async function runCon(ctx) {
 
 // ─── end v!con ────────────────────────────────────────────────────────────────
 
+const GUIDE_COOLDOWN_MS = 5000;
+const guideUses = new Map();
+
+function showGuide(ctx, name) {
+  if (!hasMaxPerms(ctx.member)) {
+    const wait = (guideUses.get(ctx.member.id) || 0) + GUIDE_COOLDOWN_MS - Date.now();
+    if (wait > 0) return failure('Cooldown', `Wait **${Math.ceil(wait / 1000)}s** before using this again.`);
+    guideUses.set(ctx.member.id, Date.now());
+  }
+  return {
+    embed: new EmbedBuilder().setColor(COLOR).setTitle(GUIDES[name].title).setDescription(guideText(name)),
+  };
+}
+
+async function runGuide(ctx) {
+  return showGuide(ctx, 'guide');
+}
+
+async function runStaffGuide(ctx) {
+  if (ctx.args[0]?.toLowerCase() !== 'guide') return usage('v!staff guide');
+  return showGuide(ctx, 'staffguide');
+}
+
 const COMMANDS = [
+  { names: ['guide'], can: canUseGuides, run: runGuide },
+  { names: ['staff'], can: canUseGuides, run: runStaffGuide },
   { names: ['to', 'timeout'], can: isStaff, run: runTimeout },
   { names: ['kick'], can: isHighStaff, run: runKick },
   { names: ['ban'], can: hasMaxPerms, run: runBan },
