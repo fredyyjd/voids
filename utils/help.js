@@ -107,7 +107,7 @@ const PAGES = {
       ['/close', 'Close this ticket now or ask the owner'],
       ['/panel <type>', 'Post a panel: tickets, services, spawners, applications, paid ads, are we legit or schematics  ·  *admin*'],
       ['/tos', 'Post the services Terms of Service  ·  *admin*'],
-      ['/config edit', 'Change a bot setting (right now the TOS message)  ·  *max perms*'],
+      ['/config edit', 'Change the TOS message (*max perms*), guide or staff guide (*high staff*)'],
       ['/custom', 'Post a custom ticket panel'],
       ['/request ping', 'Request a ping'],
       ['/roles', 'Post the reaction roles panel'],
@@ -142,6 +142,8 @@ const PAGES = {
       ['/support vc <user> [access]', 'Make a private support voice channel, for staff or management  ·  *staff*'],
       ['/channelinfo <channel>', 'See the info about a channel  ·  *staff*'],
       ['/vouch center', 'Open the vouch center  ·  *max perms*'],
+      ['/st ping', 'Ping the Staff Streams role, 1 hour cooldown  ·  *staff*'],
+      ['v!guide  ·  v!staff guide', 'Show the guide or staff guide  ·  *high staff*'],
     ],
   },
   prefix: {
@@ -150,6 +152,8 @@ const PAGES = {
     blurb: 'These work with the **v!** prefix. You can use a user ID instead of a ping.',
     lines: [
       ['v!help', 'This list'],
+      ['v!guide', 'Show the guide  ·  *high staff*'],
+      ['v!staff guide', 'Show the staff guide  ·  *high staff*'],
       ['v!afk [reason]', 'Go afk  ·  *everyone*'],
       ['v!close', 'Typed in a support vc chat: asks if it can be closed. It does nothing anywhere else  ·  *staff*'],
       ['v!to @user 10s reason', 'Time out (s, m, h, d, w, max 28d)  ·  *staff*'],
