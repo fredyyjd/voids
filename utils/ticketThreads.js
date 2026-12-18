@@ -1,4 +1,4 @@
-const { ChannelType, MessageFlags } = require('discord.js');
+const { ChannelType, MessageFlags, PermissionFlagsBits: P } = require('discord.js');
 const createStore = require('./jsonStore');
 const config = require('../config.json');
 
@@ -47,8 +47,94 @@ const metaOf = (channel) => {
   };
 };
 
+/* ---------- ticket channel permissions ----------
+   @everyone can't type in the channel or make threads, staff roles can type in
+   threads, and the bot gets what it needs to open them. Only edits what differs. */
+
+const lockedParents = new Set();
+
+const applyPerms = async (parent, targetId, perms) => {
+  const current = parent.permissionOverwrites.cache.get(targetId);
+  const ok = Object.entries(perms).every(([flag, value]) =>
+    current && (value ? current.allow.has(P[flag]) : current.deny.has(P[flag]))
+  );
+  if (ok) return;
+  await parent.permissionOverwrites.edit(targetId, perms, { reason: 'Ticket channel permissions' });
+};
+
+const rolesForChannel = (channelId) => {
+  const extra = [];
+  for (const [categoryId, id] of Object.entries(config.ticketThreadChannels || {})) {
+    if (id !== channelId) continue;
+    const category = (config.categories || []).find((c) => c.id === categoryId);
+    extra.push(...(category?.roleIds || []), ...(category?.pingRoleIds || []));
+  }
+  return staffRoles(extra);
+};
+
+const lockParent = async (parent) => {
+  if (!parent || parent.type !== ChannelType.GuildText) return false;
+
+  const botId = parent.client.user.id;
+
+  await applyPerms(parent, botId, {
+    ViewChannel: true,
+    SendMessages: true,
+    ReadMessageHistory: true,
+    SendMessagesInThreads: true,
+    CreatePrivateThreads: true,
+    ManageThreads: true,
+    EmbedLinks: true,
+    AttachFiles: true,
+    MentionEveryone: true,
+  });
+
+  await applyPerms(parent, parent.guild.roles.everyone.id, {
+    SendMessages: false,
+    CreatePublicThreads: false,
+    CreatePrivateThreads: false,
+    SendMessagesInThreads: true,
+  });
+
+  for (const roleId of rolesForChannel(parent.id)) {
+    if (!parent.guild.roles.cache.has(roleId)) continue;
+    await applyPerms(parent, roleId, {
+      ViewChannel: true,
+      ReadMessageHistory: true,
+      SendMessagesInThreads: true,
+      EmbedLinks: true,
+      AttachFiles: true,
+    }).catch((err) => console.error(`[ticket perms] role ${roleId} in ${parent.id}:`, err.message));
+  }
+
+  return true;
+};
+
+const lockAll = async (client) => {
+  const ids = [...new Set([...allThreadChannelIds(), config.giveawayHostedChannelId].filter(isSet))];
+
+  for (const id of ids) {
+    const parent = await client.channels.fetch(id).catch(() => null);
+    if (!parent) {
+      console.warn(`[ticket perms] could not find channel ${id}`);
+      continue;
+    }
+
+    await lockParent(parent)
+      .then(() => lockedParents.add(id))
+      .catch((err) => console.error(`[ticket perms] could not update ${id}:`, err.message));
+  }
+};
+
 const startThread = async (parent, { name, reason }) => {
   if (!parent || parent.type !== ChannelType.GuildText) return null;
+
+  if (!lockedParents.has(parent.id) && allThreadChannelIds().includes(parent.id)) {
+    await lockParent(parent)
+      .then(() => lockedParents.add(parent.id))
+      .catch((err) => console.error(`[ticket perms] could not update ${parent.id}:`, err.message));
+  }
+
   return parent.threads.create({
     name: name.slice(0, 100),
     type: ChannelType.PrivateThread,
@@ -124,6 +210,8 @@ module.exports = {
   openCountFor,
   metaOf,
   startThread,
+  lockParent,
+  lockAll,
   closeThread,
   allThreadChannelIds,
   staffRoles,
