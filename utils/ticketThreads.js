@@ -55,9 +55,10 @@ const lockedParents = new Set();
 
 const applyPerms = async (parent, targetId, perms) => {
   const current = parent.permissionOverwrites.cache.get(targetId);
-  const ok = Object.entries(perms).every(([flag, value]) =>
-    current && (value ? current.allow.has(P[flag]) : current.deny.has(P[flag]))
-  );
+  const ok = Object.entries(perms).every(([flag, value]) => {
+    if (value === null) return !current || (!current.allow.has(P[flag]) && !current.deny.has(P[flag]));
+    return current && (value ? current.allow.has(P[flag]) : current.deny.has(P[flag]));
+  });
   if (ok) return;
   await parent.permissionOverwrites.edit(targetId, perms, { reason: 'Ticket channel permissions' });
 };
@@ -112,6 +113,52 @@ const lockParent = async (parent) => {
   return true;
 };
 
+// The applications channel: only Assistant Manager (and anyone with Administrator,
+// who always sees everything) can see it and type in its threads / posts.
+const lockApplications = async (parent) => {
+  if (!parent || (parent.type !== ChannelType.GuildText && parent.type !== ChannelType.GuildForum)) return false;
+
+  await applyPerms(parent, parent.client.user.id, {
+    ViewChannel: true,
+    SendMessages: true,
+    ReadMessageHistory: true,
+    SendMessagesInThreads: true,
+    CreatePublicThreads: true,
+    CreatePrivateThreads: true,
+    ManageThreads: true,
+    EmbedLinks: true,
+    AttachFiles: true,
+    MentionEveryone: true,
+  });
+
+  await applyPerms(parent, parent.guild.roles.everyone.id, { ViewChannel: false });
+
+  for (const roleId of appStaffRoles()) {
+    if (!parent.guild.roles.cache.has(roleId)) continue;
+    await applyPerms(parent, roleId, {
+      ViewChannel: true,
+      ReadMessageHistory: true,
+      SendMessagesInThreads: true,
+      EmbedLinks: true,
+      AttachFiles: true,
+    }).catch((err) => console.error(`[ticket perms] role ${roleId} in ${parent.id}:`, err.message));
+  }
+
+  // Every other staff role: take back what an earlier version gave them.
+  for (const roleId of staffRoles()) {
+    if (appStaffRoles().includes(roleId) || !parent.guild.roles.cache.has(roleId)) continue;
+    await applyPerms(parent, roleId, {
+      ViewChannel: false,
+      ReadMessageHistory: null,
+      SendMessagesInThreads: null,
+      EmbedLinks: null,
+      AttachFiles: null,
+    }).catch((err) => console.error(`[ticket perms] role ${roleId} in ${parent.id}:`, err.message));
+  }
+
+  return true;
+};
+
 const lockAll = async (client) => {
   const ids = [
     ...new Set([...allThreadChannelIds(), config.giveawayHostedChannelId, config.applicationLogChannelId].filter(isSet)),
@@ -124,7 +171,7 @@ const lockAll = async (client) => {
       continue;
     }
 
-    await lockParent(parent)
+    await (id === config.applicationLogChannelId ? lockApplications(parent) : lockParent(parent))
       .then(() => lockedParents.add(id))
       .catch((err) => console.error(`[ticket perms] could not update ${id}:`, err.message));
   }
@@ -174,6 +221,8 @@ const staffRoles = (extra = []) =>
     ),
   ];
 
+const appStaffRoles = () => [ASSISTANT_MANAGER_ROLE_ID].filter(isSet);
+
 const isThreadStaff = (member, extra = []) => {
   if (!member) return false;
   if (member.permissions?.has('Administrator')) return true;
@@ -184,8 +233,8 @@ const isThreadStaff = (member, extra = []) => {
 // Adds every staff ROLE to a private thread with one silent role mention
 // (no per member "added" spam, no notification). Resolves once it is done,
 // so the caller can send its embed afterwards.
-const addStaff = async (thread, guild, extra = []) => {
-  const roleIds = staffRoles(extra);
+const addStaff = async (thread, guild, extra = [], { only = null } = {}) => {
+  const roleIds = only ? only.filter(isSet) : staffRoles(extra);
   if (!roleIds.length) return;
 
   const mention = await thread
@@ -218,6 +267,8 @@ module.exports = {
   metaOf,
   startThread,
   lockParent,
+  lockApplications,
+  appStaffRoles,
   lockAll,
   closeThread,
   allThreadChannelIds,
