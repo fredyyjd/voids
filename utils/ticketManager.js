@@ -647,9 +647,9 @@ async function createApplicationTicketChannel(
       claimedBy: null,
     });
 
-    const applicationRoleIds = getApplicationTicketRoleIds();
+    const applicationRoleIds = threads.appStaffRoles();
 
-    await threads.addStaff(thread, guild, applicationRoleIds);
+    await threads.addStaff(thread, guild, [], { only: threads.appStaffRoles() });
     const mentions = applicationRoleIds.map((roleId) => `<@&${roleId}>`).join(' ');
 
     await thread.send({
@@ -721,7 +721,7 @@ async function submitApplication(
     const embed = buildApplicationEmbed(member, appConfig, answers);
     const decisionRow = buildDecisionRow(member.user.id, appId);
 
-    const applicationRoleIds = getApplicationTicketRoleIds();
+    const applicationRoleIds = threads.appStaffRoles();
     const mentions = applicationRoleIds
       .map((roleId) => `<@&${roleId}>`)
       .join(' ');
