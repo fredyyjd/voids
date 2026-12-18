@@ -570,7 +570,7 @@ async function createThreadTicket(interaction, guild, user, category, categoryId
 
     const staffRoleIds = getRoleIdsForTicket(categoryId);
 
-    threads.addStaff(thread, guild, [...staffRoleIds, ...(category.pingRoleIds || [])]).catch(() => {});
+    await threads.addStaff(thread, guild, [...staffRoleIds, ...(category.pingRoleIds || [])]);
     const pingRoleIds = category.pingRoleIds?.length ? category.pingRoleIds : staffRoleIds;
     const mentions = pingRoleIds.map((roleId) => `<@&${roleId}>`).join(' ');
 
@@ -649,7 +649,7 @@ async function createApplicationTicketChannel(
 
     const applicationRoleIds = getApplicationTicketRoleIds();
 
-    threads.addStaff(thread, guild, applicationRoleIds).catch(() => {});
+    await threads.addStaff(thread, guild, applicationRoleIds);
     const mentions = applicationRoleIds.map((roleId) => `<@&${roleId}>`).join(' ');
 
     await thread.send({
