@@ -63,6 +63,43 @@ const closeThread = async (thread, reason) => {
   await thread.setArchived(true, reason).catch(() => {});
 };
 
+const HIGH_STAFF_ROLE_ID = '1546692052031377568';
+const EXTRA_MOD_ROLE_ID = '1526936584253997146';
+
+const staffRoles = (extra = []) =>
+  [
+    ...new Set(
+      [
+        ...(config.ticketRoleIds || []),
+        ...(config.supportRoleIds || []),
+        ...(config.adminRoleIds || []),
+        ...(config.modRoleIds || []),
+        HIGH_STAFF_ROLE_ID,
+        EXTRA_MOD_ROLE_ID,
+        ...extra,
+      ].filter(isSet)
+    ),
+  ];
+
+const isThreadStaff = (member, extra = []) => {
+  if (!member) return false;
+  if (member.permissions?.has('Administrator')) return true;
+  const roles = staffRoles(extra);
+  return roles.some((id) => member.roles?.cache?.has(id));
+};
+
+const addStaff = async (thread, guild, extra = []) => {
+  const roles = new Set(staffRoles(extra));
+  const members = await guild.members.fetch().catch(() => null);
+  if (!members) return;
+
+  for (const member of members.values()) {
+    if (member.user.bot) continue;
+    if (!member.permissions.has('Administrator') && !member.roles.cache.some((role) => roles.has(role.id))) continue;
+    await thread.members.add(member.id).catch(() => {});
+  }
+};
+
 const allThreadChannelIds = () =>
   Object.values(config.ticketThreadChannels || {}).filter(isSet);
 
@@ -80,4 +117,7 @@ module.exports = {
   startThread,
   closeThread,
   allThreadChannelIds,
+  staffRoles,
+  isThreadStaff,
+  addStaff,
 };
