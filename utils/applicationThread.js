@@ -54,7 +54,10 @@ const reviewThread = async (client) => {
     if (created) await created.send({ content: 'Every application is posted in this thread.' }).catch(() => {});
   }
 
-  if (created) store.set('review', created.id);
+  if (created) {
+    store.set('review', created.id);
+    if (created.guild) threads.addStaff(created, created.guild, config.applicationTicketRoleIds || []).catch(() => {});
+  }
   return created;
 };
 
