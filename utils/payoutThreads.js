@@ -54,7 +54,7 @@ async function openPayoutThread(guild, { winner, hostId, prize, ign, messageId, 
 
   if (usableHost) await thread.members.add(usableHost.id).catch(() => {});
 
-  threads.addStaff(thread, guild).catch(() => {});
+  await threads.addStaff(thread, guild);
 
   await thread.send({
     content: usableHost ? `${usableHost}` : roleIds.map((id) => `<@&${id}>`).join(' '),
