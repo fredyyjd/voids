@@ -15,6 +15,7 @@ const { isStaffMember } = require('./staffPoints');
 const store = createStore('payout_threads.json', {});
 const VOUCH_CHANNEL_ID = '1527240245928656916';
 const PAID_ID = 'payout_paid';
+const CLOSE_ID = 'payout_close';
 const closing = new Set();
 
 const parentId = () =>
@@ -122,60 +123,46 @@ async function handlePaid(interaction) {
 
     await interaction.message.edit({ components: [] }).catch(() => {});
 
+    store.set(interaction.channelId, { ...data, paid: true, paidBy: payer.id });
+
     await thread.send({
       ...box(
         [
           `## Paid\n${payer} paid <@${data.winnerId}> **${data.prize}**.`,
           vouchLine,
-          '-# Saving the transcript, this thread is closing.',
+          '-# Press Close when you are finished with this thread.',
         ],
-        { color: threads.TICKET_COLOR }
+        {
+          color: threads.TICKET_COLOR,
+          rows: [
+            new ActionRowBuilder().addComponents(
+              new ButtonBuilder().setCustomId(CLOSE_ID).setLabel('Close').setStyle(ButtonStyle.Danger)
+            ),
+          ],
+        }
       ),
       allowedMentions: { parse: [] },
     });
 
-    const attachment = await buildTranscript(thread).catch(() => null);
+    const winner = await interaction.client.users.fetch(data.winnerId).catch(() => null);
 
-    if (attachment) {
-      const logChannel = await interaction.guild.channels.fetch(config.transcriptLogChannelId).catch(() => null);
+    if (winner) {
+      const dmAttachment = await buildTranscript(thread).catch(() => null);
 
-      if (logChannel && logChannel.isTextBased()) {
-        await logChannel
+      if (dmAttachment) {
+        await winner
           .send({
             ...box(
               [
-                '## giveaway paid',
-                `**winner:** <@${data.winnerId}>\n**paid by:** ${payer}\n**prize:** ${data.prize}`,
-                `-# <t:${unix()}:f>`,
+                `## Your giveaway was paid\n${payer} paid you **${data.prize}**.`,
+                vouchLine,
               ],
-              { file: attachment.name, color: threads.TICKET_COLOR }
+              { file: dmAttachment.name, color: threads.TICKET_COLOR }
             ),
-            files: [attachment],
+            files: [dmAttachment],
             allowedMentions: { parse: [] },
           })
           .catch(() => {});
-      }
-
-      const winner = await interaction.client.users.fetch(data.winnerId).catch(() => null);
-
-      if (winner) {
-        const dmAttachment = await buildTranscript(thread).catch(() => null);
-
-        if (dmAttachment) {
-          await winner
-            .send({
-              ...box(
-                [
-                  `## Your giveaway was paid\n${payer} paid you **${data.prize}**.`,
-                  vouchLine,
-                ],
-                { file: dmAttachment.name, color: threads.TICKET_COLOR }
-              ),
-              files: [dmAttachment],
-              allowedMentions: { parse: [] },
-            })
-            .catch(() => {});
-        }
       }
     }
 
@@ -194,11 +181,73 @@ async function handlePaid(interaction) {
     }
 
     await thread.setName(`✅| ${data.prize} paid`.slice(0, 100)).catch(() => {});
-
-    setTimeout(() => threads.closeThread(thread, 'Giveaway paid'), (config.closeCountdownSeconds || 5) * 1000);
   } finally {
     closing.delete(interaction.channelId);
   }
 }
 
-module.exports = { PAID_ID, openPayoutThread, handlePaid, parentId };
+async function handleClose(interaction) {
+  const data = store.get(interaction.channelId);
+
+  if (!data || !data.paid || data.closed) {
+    return interaction.reply({ content: 'This thread is already closed.', flags: MessageFlags.Ephemeral });
+  }
+
+  const member = interaction.member;
+  const allowed =
+    member.id === data.hostId || isStaffMember(member) || hasMaxPerms(member) || threads.isThreadStaff(member);
+
+  if (!allowed) {
+    return interaction.reply({ content: 'Only the host or staff can press this.', flags: MessageFlags.Ephemeral });
+  }
+
+  if (closing.has(interaction.channelId)) {
+    return interaction.reply({ content: 'Already closing.', flags: MessageFlags.Ephemeral });
+  }
+
+  closing.add(interaction.channelId);
+
+  try {
+    await interaction.deferUpdate();
+
+    store.set(interaction.channelId, { ...data, closed: true });
+
+    const thread = interaction.channel;
+
+    await interaction.message.edit({ components: [] }).catch(() => {});
+
+    await thread.send({
+      ...box(
+        `closed by ${interaction.user}.\n\nsaving transcript, this thread is closing.`,
+        { color: threads.TICKET_COLOR }
+      ),
+      allowedMentions: { parse: [] },
+    });
+
+    const attachment = await buildTranscript(thread).catch(() => null);
+    const logChannel = await interaction.guild.channels.fetch(config.transcriptLogChannelId).catch(() => null);
+
+    if (attachment && logChannel && logChannel.isTextBased()) {
+      await logChannel
+        .send({
+          ...box(
+            [
+              '## giveaway payout closed',
+              `**winner:** <@${data.winnerId}>\n**paid by:** <@${data.paidBy || interaction.user.id}>\n**closed by:** ${interaction.user}\n**prize:** ${data.prize}`,
+              `-# <t:${unix()}:f>`,
+            ],
+            { file: attachment.name, color: threads.TICKET_COLOR }
+          ),
+          files: [attachment],
+          allowedMentions: { parse: [] },
+        })
+        .catch(() => {});
+    }
+
+    setTimeout(() => threads.closeThread(thread, 'Payout closed'), (config.closeCountdownSeconds || 5) * 1000);
+  } finally {
+    closing.delete(interaction.channelId);
+  }
+}
+
+module.exports = { PAID_ID, CLOSE_ID, openPayoutThread, handlePaid, handleClose, parentId };
