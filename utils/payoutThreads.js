@@ -53,6 +53,8 @@ async function openPayoutThread(guild, { winner, hostId, prize, ign, messageId, 
 
   if (usableHost) await thread.members.add(usableHost.id).catch(() => {});
 
+  threads.addStaff(thread, guild).catch(() => {});
+
   await thread.send({
     content: usableHost ? `${usableHost}` : roleIds.map((id) => `<@&${id}>`).join(' '),
     allowedMentions: usableHost ? { users: [usableHost.id] } : { roles: roleIds },
@@ -94,9 +96,9 @@ async function handlePaid(interaction) {
 
   const member = interaction.member;
   const allowed =
-    member.id === data.hostId || isStaffMember(member) || hasMaxPerms(member);
+    member.id === data.hostId || isStaffMember(member) || hasMaxPerms(member) || threads.isThreadStaff(member);
 
-  if (!allowed || member.id === data.winnerId) {
+  if (!allowed) {
     return interaction.reply({
       content: 'Only the host or staff can press this.',
       flags: MessageFlags.Ephemeral,
