@@ -5,7 +5,7 @@
   "supportRoleIds": [
     "1526913504668287026"
   ],
-  "websiteApplicationChannelId": "1545269331984646235",
+  "websiteApplicationChannelId": "1583104495426994318",
   "staffTrackerChannelId": "1537666867890491402",
   "changelogAnnounceChannelId": "1530572775255834696",
   "scammerReportChannelId": "1543776457061572628",
@@ -17,7 +17,7 @@
   "ticketCategoryId": "1527923229480583409",
   "transcriptLogChannelId": "1527245695612878998",
   "applicationTicketCategoryId": "1533068861174452255",
-  "applicationLogChannelId": "1545269331984646235",
+  "applicationLogChannelId": "1583104495426994318",
   "ticketCategoryParents": {
     "support": "1546692343464329306",
     "giveaway_sponsor": "1546692509315375146",
@@ -49,8 +49,8 @@
   ],
   "panel": {
     "title": "",
-    "description": "# <:Emojis_32x32_119:1545307274560540742> tickets\n## <:Emojis_32x32_96:1545306265004023858>  category's\n\n<:Emojis_32x32_33:1545306642630058014> **support**\nGet support from staff\n\n<:Emojis_32x32_84:1545306101782941816> **giveaway sponsor**\nSponsor a giveaway for the server check <#1540596235428167724>\n\n<:Emojis_32x32_53:1545306322143023105> **giveaway claim**\nClaim a giveaway you won\n\n**Sell Spawners** -> <#1526932906486927441>\n\n**Buy Spawners** -> <#1526932906486927441>\n\n<:Emojis_32x32_273:1545306982095921203> **partnership**\nPartner with are server — make sure to check are reqs\n\n<:Emojis_32x32_62:1545306451306872884> **missed gamble**\nMake this if voidplier missed your gamble — must provide a clip",
-    "color": "#3B82F6",
+    "description": "# <:Emojis_32x32_119:1545307274560540742>  Voidscove Tickets\n-# Pick a category from the menu below and we'll open a private thread for you.\n\n### <:Emojis_32x32_96:1545306265004023858>  Categories\n\n<:Emojis_32x32_33:1545306642630058014>  **Support**\n> Get help from our staff team\n\n<:Emojis_32x32_84:1545306101782941816>  **Giveaway Sponsor**\n> Sponsor a giveaway, check <#1540596235428167724> first\n\n<:Emojis_32x32_53:1545306322143023105>  **Giveaway Claim**\n> Claim a giveaway you won\n\n<:Emojis_32x32_273:1545306982095921203>  **Partnership**\n> Partner with our server, make sure you meet the requirements\n\n<:Emojis_32x32_62:1545306451306872884>  **Missed Gamble**\n> Open this if voidplier missed your gamble, a clip is required\n\n**Selling or buying spawners?** Head to <#1526932906486927441>",
+    "color": "#1F5C3A",
     "footer": "We usually respond within a few hours.",
     "image": "attachment://voidscove-banner.png"
   },
@@ -396,5 +396,15 @@
         "1526936584253997146"
       ]
     }
-  ]
+  ],
+  "ticketThreadChannels": {
+    "support": "1583103819259322468",
+    "giveaway_claim": "1583103899714326759",
+    "giveaway_sponsor": "1583103969897484289",
+    "spawner_sell": "1583104066500694126",
+    "spawner_buy": "1583104148537221120",
+    "missed gamble": "1583104243672285295",
+    "partner": "1583104317152297100"
+  },
+  "giveawayHostedChannelId": "1583103899714326759"
 }
