@@ -73,11 +73,13 @@ const rolesForChannel = (channelId) => {
 };
 
 const lockParent = async (parent) => {
-  if (!parent || parent.type !== ChannelType.GuildText) return false;
+  const isForum = parent && parent.type === ChannelType.GuildForum;
+  if (!parent || (parent.type !== ChannelType.GuildText && !isForum)) return false;
 
   const botId = parent.client.user.id;
 
-  await applyPerms(parent, botId, {
+  // Forum (applications): only give staff access, leave everyone else as it is.
+  if (!isForum) await applyPerms(parent, botId, {
     ViewChannel: true,
     SendMessages: true,
     ReadMessageHistory: true,
@@ -89,7 +91,7 @@ const lockParent = async (parent) => {
     MentionEveryone: true,
   });
 
-  await applyPerms(parent, parent.guild.roles.everyone.id, {
+  if (!isForum) await applyPerms(parent, parent.guild.roles.everyone.id, {
     SendMessages: false,
     CreatePublicThreads: false,
     CreatePrivateThreads: false,
@@ -111,7 +113,9 @@ const lockParent = async (parent) => {
 };
 
 const lockAll = async (client) => {
-  const ids = [...new Set([...allThreadChannelIds(), config.giveawayHostedChannelId].filter(isSet))];
+  const ids = [
+    ...new Set([...allThreadChannelIds(), config.giveawayHostedChannelId, config.applicationLogChannelId].filter(isSet)),
+  ];
 
   for (const id of ids) {
     const parent = await client.channels.fetch(id).catch(() => null);
@@ -151,17 +155,20 @@ const closeThread = async (thread, reason) => {
 
 const HIGH_STAFF_ROLE_ID = '1546692052031377568';
 const EXTRA_MOD_ROLE_ID = '1526936584253997146';
+const ASSISTANT_MANAGER_ROLE_ID = '1545714291913527357';
 
 const staffRoles = (extra = []) =>
   [
     ...new Set(
       [
         ...(config.ticketRoleIds || []),
+        ...(config.applicationTicketRoleIds || []),
         ...(config.supportRoleIds || []),
         ...(config.adminRoleIds || []),
         ...(config.modRoleIds || []),
         HIGH_STAFF_ROLE_ID,
         EXTRA_MOD_ROLE_ID,
+        ASSISTANT_MANAGER_ROLE_ID,
         ...extra,
       ].filter(isSet)
     ),
