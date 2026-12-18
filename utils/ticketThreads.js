@@ -1,4 +1,4 @@
-const { ChannelType } = require('discord.js');
+const { ChannelType, MessageFlags } = require('discord.js');
 const createStore = require('./jsonStore');
 const config = require('../config.json');
 
@@ -88,16 +88,25 @@ const isThreadStaff = (member, extra = []) => {
   return roles.some((id) => member.roles?.cache?.has(id));
 };
 
+// Adds every staff ROLE to a private thread with one silent role mention
+// (no per member "added" spam, no notification). Resolves once it is done,
+// so the caller can send its embed afterwards.
 const addStaff = async (thread, guild, extra = []) => {
-  const roles = new Set(staffRoles(extra));
-  const members = await guild.members.fetch().catch(() => null);
-  if (!members) return;
+  const roleIds = staffRoles(extra);
+  if (!roleIds.length) return;
 
-  for (const member of members.values()) {
-    if (member.user.bot) continue;
-    if (!member.permissions.has('Administrator') && !member.roles.cache.some((role) => roles.has(role.id))) continue;
-    await thread.members.add(member.id).catch(() => {});
-  }
+  const mention = await thread
+    .send({
+      content: roleIds.map((id) => `<@&${id}>`).join(' ').slice(0, 2000),
+      flags: MessageFlags.SuppressNotifications,
+      allowedMentions: { roles: roleIds },
+    })
+    .catch(() => null);
+
+  if (!mention) return;
+
+  await new Promise((resolve) => setTimeout(resolve, 1500));
+  await mention.delete().catch(() => {});
 };
 
 const allThreadChannelIds = () =>
