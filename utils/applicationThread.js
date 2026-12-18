@@ -56,7 +56,7 @@ const reviewThread = async (client) => {
 
   if (created) {
     store.set('review', created.id);
-    if (created.guild && created.type === ChannelType.PrivateThread) await threads.addStaff(created, created.guild, config.applicationTicketRoleIds || []);
+    if (created.guild && created.type === ChannelType.PrivateThread) await threads.addStaff(created, created.guild, [], { only: threads.appStaffRoles() });
   }
   return created;
 };
