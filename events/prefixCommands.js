@@ -947,8 +947,6 @@ async function runStaffGuide(ctx) {
 }
 
 const COMMANDS = [
-  { names: ['guide'], can: canUseGuides, run: runGuide },
-  { names: ['staff'], can: canUseGuides, run: runStaffGuide },
   { names: ['to', 'timeout'], can: isStaff, run: runTimeout },
   { names: ['kick'], can: isHighStaff, run: runKick },
   { names: ['ban'], can: hasMaxPerms, run: runBan },
