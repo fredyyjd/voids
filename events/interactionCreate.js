@@ -36,6 +36,7 @@ const {
   hasApplied,
   clearApplied,
   buildDecisionRow,
+  buildReviewPayload,
   applyDecisionToEmbed,
   buildDecisionDm,
   getApplication,
@@ -122,30 +123,57 @@ async function finalizeApplicationDecision({
   const label = appConfig ? appConfig.label : 'Application';
 
   const originalEmbed = interaction.message?.embeds?.[0];
+  const savedRefs = getApplicationRefs(applicantId, appId);
+  let cardPayload = null;
 
   if (!originalEmbed) {
-    await interaction.reply({
-      content: 'Could not find the application embed.',
-      flags: MessageFlags.Ephemeral,
-    }).catch(() => {});
+    const applicantUser = await interaction.client.users.fetch(applicantId).catch(() => null);
 
-    return;
+    if (!applicantUser || !savedRefs || !Array.isArray(savedRefs.answers)) {
+      await interaction.reply({
+        content: 'Could not find the application.',
+        flags: MessageFlags.Ephemeral,
+      }).catch(() => {});
+
+      return;
+    }
+
+    const applicantMember = await interaction.guild.members.fetch(applicantId).catch(() => null);
+
+    cardPayload = {
+      ...buildReviewPayload({
+        member: applicantMember,
+        user: applicantUser,
+        appConfig: appConfig || { label, questions: [] },
+        appId,
+        answers: savedRefs.answers,
+        status: isAccept ? 'accepted' : 'denied',
+        decider: { id: interaction.user.id },
+        reason,
+        filledInMs: savedRefs.filledInMs,
+      }),
+      attachments: [],
+    };
   }
 
   const deciderName = interaction.member?.displayName || interaction.user.globalName || interaction.user.username;
   const deciderIcon = interaction.user.displayAvatarURL();
 
-  const updatedEmbed = applyDecisionToEmbed(originalEmbed, {
-    isAccept,
-    userId: interaction.user.id,
-    deciderName,
-    deciderIcon,
-    reason,
-  });
+  const updatedEmbed = originalEmbed
+    ? applyDecisionToEmbed(originalEmbed, {
+        isAccept,
+        userId: interaction.user.id,
+        deciderName,
+        deciderIcon,
+        reason,
+      })
+    : null;
 
   const disabledRow = buildDecisionRow(applicantId, appId, true);
 
-  await interaction.update({ ...embedPayloadFor(interaction.message, updatedEmbed, { rows: [disabledRow] }) }).catch(() => {});
+  await interaction
+    .update(cardPayload || { ...embedPayloadFor(interaction.message, updatedEmbed, { rows: [disabledRow] }) })
+    .catch((err) => console.error('[APPLICATION] could not update the review post:', err.message));
 
   /*
     Update whichever copy of the message this interaction
@@ -175,7 +203,9 @@ async function finalizeApplicationDecision({
         : null;
 
       if (otherMessage) {
-        await otherMessage.edit({ ...embedPayloadFor(otherMessage, updatedEmbed, { rows: [disabledRow] }) }).catch(() => {});
+        await otherMessage
+          .edit(cardPayload || { ...embedPayloadFor(otherMessage, updatedEmbed, { rows: [disabledRow] }) })
+          .catch(() => {});
       }
     }
   }
