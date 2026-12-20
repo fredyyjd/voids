@@ -16,7 +16,10 @@ async function handle(interaction) {
 
   // The public board stays as it is, each pick opens privately.
   if (kind === 'staff_lb') {
-    return interaction.reply({ ...points.buildBoard(scope, view, true), flags: MessageFlags.Ephemeral });
+    return interaction.reply({
+      ...points.buildBoard(scope, view, true),
+      flags: MessageFlags.IsComponentsV2 | MessageFlags.Ephemeral,
+    });
   }
 
   return interaction.update(points.buildBoard(scope, view, true));
