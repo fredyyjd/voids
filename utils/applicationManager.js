@@ -1,6 +1,20 @@
 const fs = require('fs');
 const path = require('path');
-const { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder } = require('discord.js');
+const {
+  ActionRowBuilder,
+  AttachmentBuilder,
+  ButtonBuilder,
+  ButtonStyle,
+  ContainerBuilder,
+  EmbedBuilder,
+  FileBuilder,
+  MessageFlags,
+  SectionBuilder,
+  SeparatorBuilder,
+  SeparatorSpacingSize,
+  TextDisplayBuilder,
+  ThumbnailBuilder,
+} = require('discord.js');
 const config = require('../config.json');
 const appControl = require('./appControl');
 
@@ -225,44 +239,168 @@ function applyDecisionToEmbed(originalEmbed, { isAccept, userId, deciderName, de
   return embed;
 }
 
-// The message the applicant gets in their DMs.
-function buildDecisionDm({ guildName, label, isAccept, reason, deciderName, deciderIcon }) {
-  const embed = new EmbedBuilder()
-    .setColor(isAccept ? STATUS_COLORS.accepted : STATUS_COLORS.denied)
-    .setTitle(isAccept ? '✅  You got accepted!' : '❌  You got denied')
-    .setDescription(
-      isAccept
-        ? `Your **${label}** application in **${guildName}** was accepted.`
-        : `Your **${label}** application in **${guildName}** was denied.`
-    )
-    .setFooter({
-      text: `${isAccept ? 'Accepted' : 'Denied'} by ${deciderName}`,
-      iconURL: deciderIcon || undefined,
-    })
-    .setTimestamp();
+const cardText = (content) => new TextDisplayBuilder().setContent(String(content).slice(0, 3900));
+const cardGap = (divider = true) => new SeparatorBuilder().setDivider(divider).setSpacing(SeparatorSpacingSize.Small);
 
-  if (reason) {
-    embed.addFields({
-      name: isAccept ? 'Note' : 'Reason',
-      value: reason.slice(0, 1024),
-    });
+function answerText(value) {
+  const raw = value && typeof value === 'object' ? value.answer : value;
+  const out = String(raw === undefined || raw === null ? '' : raw).trim();
+  return out || 'No answer';
+}
+
+function formatFilled(ms) {
+  const total = Math.max(1, Math.round(ms / 1000));
+  if (total < 60) return `${total}s`;
+  const minutes = Math.floor(total / 60);
+  if (minutes < 60) return `${minutes}m`;
+  return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+}
+
+function buildApplicationFile(person, appConfig, answers) {
+  const questions = appConfig.questions || [];
+  const lines = [String(appConfig.label || 'Application'), `Applicant: ${person.username} (${person.id})`, ''];
+  questions.forEach((question, index) => {
+    lines.push(`${index + 1}. ${question}`, answerText((answers || [])[index]), '');
+  });
+  return new AttachmentBuilder(Buffer.from(lines.join('\n'), 'utf8'), {
+    name: `application_${String(person.id).slice(-4)}.txt`,
+  });
+}
+
+function buildHistoryRow(userId) {
+  return new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId(`app_history_${userId}`)
+      .setLabel('History')
+      .setEmoji('📜')
+      .setStyle(ButtonStyle.Secondary)
+  );
+}
+
+function buildReviewPayload({
+  member = null,
+  user = null,
+  appConfig,
+  appId,
+  answers = [],
+  status = 'pending',
+  decider = null,
+  reason = null,
+  filledInMs = null,
+  top = null,
+}) {
+  const person = member?.user || user;
+  const displayName = member?.displayName || person.globalName || person.username;
+  const created = Math.floor(person.createdTimestamp / 1000);
+  const joined = member?.joinedTimestamp ? Math.floor(member.joinedTimestamp / 1000) : null;
+  const decided = status !== 'pending';
+  const accepted = status === 'accepted';
+
+  const statusLine = !decided
+    ? '**Status:** ⏳ Pending review'
+    : `**Status:** ${accepted ? '✅ Accepted' : '❌ Denied'} by <@${decider.id}>`;
+
+  const info = [
+    `## New Application: ${appConfig.label}`,
+    `**Applicant:** <@${person.id}> (${displayName})`,
+    `**User ID:** \`${person.id}\``,
+    `**Account created:** <t:${created}:R>  ·  **Joined:** ${joined ? `<t:${joined}:R>` : 'not in the server'}`,
+    statusLine,
+  ];
+  if (decided && reason) info.push(`**${accepted ? 'Accept note' : 'Deny reason'}:** ${String(reason).slice(0, 500)}`);
+  if (filledInMs) info.push(`-# Filled in in ${formatFilled(filledInMs)}.`);
+  const infoText = info.join('\n');
+
+  const questions = (appConfig.questions || []).map(String);
+  const list = questions.map((question, index) => ({
+    question: question.slice(0, 200),
+    answer: answerText((answers || [])[index]),
+  }));
+
+  const names = list.map((item, index) => `**${index + 1}. ${item.question}**`);
+  const namesLength = names.reduce((sum, name) => sum + name.length + 4, 0);
+  const budget = Math.max(600, 3500 - infoText.length - namesLength);
+  const space = allocateAnswerSpace(list.map((item) => item.answer.length), budget, 900);
+
+  let truncated = false;
+  const parts = list.map((item, index) => {
+    let answer = item.answer;
+    if (answer.length > space[index]) {
+      answer = answer.slice(0, Math.max(space[index] - 1, 1)) + '…';
+      truncated = true;
+    }
+    return `${names[index]}\n${answer}`;
+  });
+
+  const color = decided ? (accepted ? STATUS_COLORS.accepted : STATUS_COLORS.denied) : STATUS_COLORS.pending;
+  const container = new ContainerBuilder().setAccentColor(color);
+
+  container.addSectionComponents(
+    new SectionBuilder()
+      .addTextDisplayComponents(cardText(infoText))
+      .setThumbnailAccessory(new ThumbnailBuilder().setURL(person.displayAvatarURL()))
+  );
+
+  if (parts.length) {
+    container.addSeparatorComponents(cardGap(true));
+    container.addTextDisplayComponents(cardText(parts.join('\n\n')));
   }
 
-  // A denied applicant also gets a button that says when they can try again.
-  const components = isAccept
-    ? []
-    : [
-        new ActionRowBuilder().addComponents(
-          new ButtonBuilder()
-            .setCustomId('app_reapply_notice')
-            .setLabel('Please Reapply in 1 weeks time!')
-            .setEmoji('⏳')
-            .setStyle(ButtonStyle.Secondary)
-            .setDisabled(true)
-        ),
-      ];
+  const files = [];
+  if (truncated) {
+    const file = buildApplicationFile(person, appConfig, answers);
+    files.push(file);
+    container.addTextDisplayComponents(cardText('-# The full application is in the file below.'));
+    container.addFileComponents(new FileBuilder().setURL(`attachment://${file.name}`));
+  }
 
-  return { embeds: [embed], components };
+  container.addSeparatorComponents(cardGap(true));
+  container.addActionRowComponents(buildDecisionRow(person.id, appId, decided));
+  container.addActionRowComponents(buildHistoryRow(person.id));
+
+  const components = top ? [cardText(top), container] : [container];
+  const payload = { flags: MessageFlags.IsComponentsV2, components };
+  if (files.length) payload.files = files;
+  return payload;
+}
+
+// The message the applicant gets in their DMs.
+function buildDecisionDm({ guildName, label, isAccept, reason, deciderName }) {
+  const container = new ContainerBuilder().setAccentColor(isAccept ? STATUS_COLORS.accepted : STATUS_COLORS.denied);
+
+  container.addTextDisplayComponents(
+    cardText(
+      [
+        isAccept ? '## ✅  You got accepted!' : '## ❌  You got denied',
+        isAccept
+          ? `Your **${label}** application in **${guildName}** was accepted.`
+          : `Your **${label}** application in **${guildName}** was denied.`,
+      ].join('\n')
+    )
+  );
+
+  if (reason) {
+    container.addSeparatorComponents(cardGap(true));
+    container.addTextDisplayComponents(cardText(`**${isAccept ? 'Note' : 'Reason'}**\n${String(reason).slice(0, 1000)}`));
+  }
+
+  container.addSeparatorComponents(cardGap(true));
+  container.addTextDisplayComponents(cardText(`-# ${isAccept ? 'Accepted' : 'Denied'} by ${deciderName}`));
+
+  if (!isAccept) {
+    container.addActionRowComponents(
+      new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+          .setCustomId('app_reapply_notice')
+          .setLabel('Please Reapply in 1 weeks time!')
+          .setEmoji('⏳')
+          .setStyle(ButtonStyle.Secondary)
+          .setDisabled(true)
+      )
+    );
+  }
+
+  return { flags: MessageFlags.IsComponentsV2, components: [container] };
 }
 
 /* =========================================================
@@ -323,4 +461,7 @@ module.exports = {
   applyDecisionToEmbed,
   buildDecisionDm,
   buildDecisionRow,
+  buildReviewPayload,
+  buildHistoryRow,
+  buildApplicationFile,
 };
