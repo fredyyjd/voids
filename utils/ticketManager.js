@@ -14,6 +14,7 @@ const { buildTranscript } = require('./transcript');
 const {
   buildApplicationEmbed,
   buildDecisionRow,
+  buildReviewPayload,
   updateApplicationRefs,
 } = require('./applicationManager');
 const { incrementStat } = require('./staffTracker');
@@ -697,7 +698,8 @@ async function submitApplication(
   member,
   appId,
   appConfig,
-  answers
+  answers,
+  options = {}
 ) {
   try {
     if (!guild) {
@@ -718,18 +720,22 @@ async function submitApplication(
       throw new Error('Could not find the applications review channel.');
     }
 
-    const embed = buildApplicationEmbed(member, appConfig, answers);
-    const decisionRow = buildDecisionRow(member.user.id, appId);
-
     const applicationRoleIds = threads.appStaffRoles();
     const mentions = applicationRoleIds
       .map((roleId) => `<@&${roleId}>`)
       .join(' ');
 
+    const payload = buildReviewPayload({
+      member,
+      appConfig,
+      appId,
+      answers,
+      filledInMs: options.filledInMs || null,
+      top: mentions || null,
+    });
+
     const message = await reviewChannel.send({
-      content: mentions || undefined,
-      embeds: [embed],
-      components: [decisionRow],
+      ...payload,
       allowedMentions: { roles: applicationRoleIds },
     });
 
@@ -737,9 +743,8 @@ async function submitApplication(
       guildId: guild.id,
       logChannelId: reviewChannel.id,
       logMessageId: message.id,
-      // Kept so "Open Ticket" can build the ticket channel
-      // later without the applicant having to re-answer.
       answers,
+      filledInMs: options.filledInMs || null,
     });
 
     console.log(
