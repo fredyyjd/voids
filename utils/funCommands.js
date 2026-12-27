@@ -27,6 +27,14 @@ const meter = (key, emoji, label, tiers) => async (message, args, { userOrSelf }
   return `${emoji} ${user} is **${score}%** ${label}\n\`${bar(score)}\`\n-# ${tier(score, tiers)}`;
 };
 
+// A random 1 to 12 inches, new every time.
+const inches = (emoji, line, tiers) => async (message, args, { userOrSelf }) => {
+  const user = await userOrSelf(message, args[0]);
+  if (!user) return NOBODY;
+  const size = crypto.randomInt(1, 13);
+  return `${emoji} ${line.replace('{user}', String(user)).replace('{size}', `**${size} inch**`)}\n-# ${tier(size, tiers)}`;
+};
+
 // One person does something to another.
 const action = (emoji, lines, self) => async (message, args, { findUser }) => {
   const user = await findUser(message, args[0]);
@@ -72,6 +80,10 @@ const COMMANDS = {
   skill: meter('skill', '🎮', 'skilled', [[80, 'Locked in.'], [50, 'Carries sometimes.'], [20, 'Gets carried.'], [0, 'Skill issue.']]),
   npc: meter('npc', '🤖', 'NPC', [[80, 'Only has 3 voice lines.'], [50, 'Stands around a lot.'], [20, 'Has some free will.'], [0, 'Real person.']]),
   cooked: meter('cooked', '🍳', 'cooked', [[80, 'Well done.'], [50, 'Medium.'], [20, 'Still raw.'], [0, 'They are the chef.']]),
+
+  fish: inches('🎣', '{user} caught a {size} fish', [[12, 'Mount it on the wall.'], [8, 'Dinner is sorted.'], [4, 'Decent.'], [0, 'Throw it back.']]),
+  sub: inches('🥪', '{user} got a {size} sub', [[12, 'Footlong secured.'], [8, 'Solid lunch.'], [4, 'Still hungry.'], [0, 'That is a crouton.']]),
+  forehead: inches('📏', '{user} has a {size} forehead', [[12, 'Could land a plane on it.'], [8, 'Needs its own postcode.'], [4, 'Pretty normal.'], [0, 'Where did it go?']]),
 
   roast: action('🔥', ROASTS, 'You need my help for that?'),
   bonk: action('🔨', ['{a} bonked {b}.', '{a} bonked {b} into next week.', '{a} swung at {b} and missed. Embarrassing.'], 'You bonked yourself. Why?'),
