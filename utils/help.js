@@ -65,6 +65,7 @@ const PAGES = {
       ['v!sus', 'How sus you are'],
       ['v!npc', 'How much of an NPC you are'],
       ['v!cooked', 'How cooked you are'],
+      ['v!fish  ·  v!sub  ·  v!forehead', 'Random 1 to 12 inches'],
       ['v!duo @user [@user]', 'Rate a duo'],
       ['v!roast @user', 'Roast someone'],
       ['v!bonk  ·  v!slap  ·  v!hug  ·  v!yeet', 'Do it to someone'],
