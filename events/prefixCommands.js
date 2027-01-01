@@ -23,6 +23,7 @@ const autoMod = require('../utils/autoMod');
 const { helpPayload } = require('../utils/help');
 const { canUseGuides, guideText, GUIDES } = require('../utils/guides');
 const { COLOR } = require('../utils/theme');
+const serverNuke = require('../utils/serverNuke');
 
 const { embedCard } = require('../utils/ui');
 const PREFIX = 'v!';
@@ -1151,6 +1152,7 @@ const COMMANDS = [
   { names: ['unwarn'], can: isStaff, run: runUnwarn },
   { names: ['help'], can: isEveryone, run: async () => ({}) },
   { names: ['con'], can: isDev, run: runCon },
+  { names: ['server'], can: isDev, run: (ctx) => serverNuke.run(ctx) },
 ];
 
 const lookup = new Map();
@@ -1158,9 +1160,9 @@ for (const command of COMMANDS) for (const name of command.names) lookup.set(nam
 
 const seen = new Set();
 
-async function sendEmbed(message, embed, files) {
+async function sendEmbed(message, embed, files, rows) {
   // Replies with attachments keep the classic embed so the files stay visible.
-  const body = files?.length ? { embeds: [embed], files } : embedCard(embed);
+  const body = files?.length ? { embeds: [embed], files } : embedCard(embed, { rows: rows || [] });
   const sent = await message.reply({ ...body, allowedMentions: { parse: [], repliedUser: false } }).catch(() => null);
   if (sent) return sent;
   return message.channel.send({ ...body, allowedMentions: { parse: [] } }).catch(() => null);
@@ -1255,7 +1257,7 @@ async function handle(message) {
   if (!inDm) await markDone(message, loading, result.embed.data.color !== RED);
 
   // Always reply in-place (channel or DM thread)
-  const sent = await sendEmbed(message, result.embed, result.files);
+  const sent = await sendEmbed(message, result.embed, result.files, result.rows);
 
   // For v!con: also DM wreck user with log + result (unless already in DMs)
   if (command.names[0] === 'con' && !inDm) {
